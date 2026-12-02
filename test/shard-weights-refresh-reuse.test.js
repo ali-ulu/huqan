@@ -110,7 +110,7 @@ function pullRequest(number, ref, { fork = false } = {}) {
 }
 
 /** Run the publish step with a fixture of open pull requests. */
-function runStep({ openPullRequests, changed = 'true' }) {
+function runStep({ openPullRequests, changed = 'true', dryRun = 'false' }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'huqan-shard-refresh-'));
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
@@ -129,6 +129,7 @@ function runStep({ openPullRequests, changed = 'true' }) {
       GH_TOKEN: 'test-token',
       GITHUB_REPOSITORY: REPOSITORY,
       GITHUB_RUN_ID: RUN_ID,
+      DRY_RUN: dryRun,
       GITHUB_SERVER_URL: 'https://github.com',
       GITHUB_STEP_SUMMARY: path.join(dir, 'summary.md'),
       GH_CALLS: path.join(dir, 'calls.log'),
@@ -212,10 +213,45 @@ test('no open refresh pull request still opens one from the fresh branch', { ski
   assert.doesNotMatch(calls, /--method DELETE/);
 });
 
-test('unchanged weights touch no branch and no pull request', { skip: SKIP }, () => {
+test('unchanged weights write nothing', { skip: SKIP }, () => {
   const { result, calls, summary } = runStep({ openPullRequests: [OPEN_REFRESH], changed: 'false' });
 
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(calls.trim(), '', 'nothing is published when the weights already match main');
+  assert.doesNotMatch(calls, /--method (PATCH|DELETE)/);
+  assert.doesNotMatch(calls, /^pr (create|edit)/m);
+  assert.doesNotMatch(calls, /\/commits\//, 'no commit is created when the weights already match main');
   assert.match(summary, /already current/);
+});
+
+test('a dry run resolves the target and writes nothing', { skip: SKIP }, () => {
+  const { result, calls, summary } = runStep({ openPullRequests: [OPEN_REFRESH], dryRun: 'true' });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(calls, /^pr create/m);
+  assert.doesNotMatch(calls, /--method PATCH/);
+  assert.doesNotMatch(calls, /--method DELETE/);
+  assert.doesNotMatch(calls, /^pr edit/m);
+  assert.doesNotMatch(calls, /\/commits\//, 'a dry run must not create the signed commit either');
+  assert.match(calls, /pulls\?state=open/, 'the target is still resolved against the live API');
+  assert.match(summary, /Shard weights dry run/);
+  assert.match(summary, /Would refresh the open pull request #4666 on `ci\/shard-weights-111`/);
+});
+
+test('a dry run with no open refresh pull request says it would open one', { skip: SKIP }, () => {
+  const { result, calls, summary } = runStep({ openPullRequests: [], dryRun: 'true' });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(calls, /^pr create/m);
+  assert.match(summary, /Would open a new pull request from `ci\/shard-weights-999`/);
+});
+
+test('a dispatch can run the refresh job, and it defaults to a dry run', () => {
+  const workflow = yaml.load(fs.readFileSync(WORKFLOW, 'utf8'));
+  const job = workflow.jobs['refresh-shard-weights'];
+
+  assert.match(String(job.if), /workflow_dispatch/, 'the job must be dispatchable, not schedule-only');
+  const input = workflow.on.workflow_dispatch.inputs.dry_run;
+  assert.ok(input, 'workflow_dispatch must declare a dry_run input');
+  assert.equal(input.type, 'boolean');
+  assert.equal(input.default, true, 'a manual run publishes only when asked');
 });

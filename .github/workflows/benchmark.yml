@@ -40,6 +40,11 @@ on:
         type: boolean
         required: false
         default: false
+      dry_run:
+        description: 'Resolve the shard-weights publish target without writing a commit or a pull request'
+        type: boolean
+        required: false
+        default: true
 
 # A new push to the same PR supersedes stale classification/test work.
 concurrency:
@@ -1040,7 +1045,9 @@ jobs:
   refresh-shard-weights:
     name: Refresh shard weights
     needs: [runtime-test]
-    if: ${{ always() && github.event_name == 'schedule' && github.run_attempt == 1 }}
+    # A dispatch is the same full-suite pass, run on demand, so the publish step
+    # can be exercised against the real API before it next runs unattended.
+    if: ${{ always() && ((github.event_name == 'schedule' && github.run_attempt == 1) || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -1061,9 +1068,55 @@ jobs:
       - name: Publish the refreshed weights on the open refresh pull request
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run || 'false' }}
         run: |
           set -euo pipefail
           branch="ci/shard-weights-${GITHUB_RUN_ID}"
+          # The weights file is rewritten whole, so a second open refresh pull
+          # request can only carry an older measurement. Nightly runs used to
+          # pile one up per run (#4671, #4668, #4667, #4666) and every older one
+          # stayed unmergeable until a human closed it. Reuse the newest open
+          # one instead: point its branch at the commit built below (verified,
+          # and based on current main), refresh its body, and drop the temporary
+          # branch that commit was created on.
+          #
+          # Every page is read: a capped listing misses the refresh PR once
+          # enough PRs are open and opens a duplicate, which is the bug this
+          # avoids. A fork's branch lives in another repository, so a same-named
+          # head there is not ours to move. `jq` is the pipeline stage because
+          # `gh api` refuses `--slurp` together with `--jq`.
+          existing="$(gh api --paginate --slurp \
+            "repos/${GITHUB_REPOSITORY}/pulls?state=open&per_page=100" \
+            | jq -r '[.[][] | select(.head.repo.full_name == .base.repo.full_name) | select(.head.ref | test("^ci/shard-weights-[0-9]+$"))] | sort_by(.number) | last | if . == null then "" else "\(.number) \(.head.ref)" end')"
+          number=""
+          target=""
+          if [ -n "$existing" ]; then
+            read -r number target <<<"$existing"
+          fi
+          # Resolved before anything is written, so a dispatch can report the
+          # decision against the live API without touching a ref or a PR. The
+          # input defaults to true: a manual run publishes only when asked.
+          if [ "${DRY_RUN}" = "true" ]; then
+            weights_diff="$(git diff --stat -- config/shard-weights.json || true)"
+            {
+              echo "### Shard weights dry run"
+              echo
+              if [ -n "$weights_diff" ]; then
+                echo "The regenerated weights differ from main:"
+                echo '```'
+                echo "$weights_diff"
+                echo '```'
+              else
+                echo "The regenerated weights match main: nothing would be published."
+              fi
+              if [ -n "$target" ]; then
+                echo "Would refresh the open pull request #${number} on \`${target}\`."
+              else
+                echo "Would open a new pull request from \`${branch}\`."
+              fi
+            } >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
           # The commit is built by the API (createCommitOnBranch), which signs it
           # server-side. A local `git commit` is unsigned, and `main` requires
           # verified signatures, so such a pull request could never merge: every
@@ -1087,24 +1140,7 @@ jobs:
             echo
             gh api "repos/${GITHUB_REPOSITORY}/commits/${branch}" --jq '.files[] | "\(.status)  \(.filename) (+\(.additions) -\(.deletions))"' || true
           } > pr-body.md
-          # The weights file is rewritten whole, so a second open refresh pull
-          # request can only carry an older measurement. Nightly runs used to
-          # pile one up per run (#4671, #4668, #4667, #4666) and every older one
-          # stayed unmergeable until a human closed it. Reuse the newest open
-          # one instead: point its branch at the commit just built (verified, and
-          # based on current main), refresh its body, and drop the temporary
-          # branch that commit was created on.
-          #
-          # Every page is read: a capped listing misses the refresh PR once
-          # enough PRs are open and opens a duplicate, which is the bug this
-          # avoids. A fork's branch lives in another repository, so a same-named
-          # head there is not ours to move. `jq` is the pipeline stage because
-          # `gh api` refuses `--slurp` together with `--jq`.
-          existing="$(gh api --paginate --slurp \
-            "repos/${GITHUB_REPOSITORY}/pulls?state=open&per_page=100" \
-            | jq -r '[.[][] | select(.head.repo.full_name == .base.repo.full_name) | select(.head.ref | test("^ci/shard-weights-[0-9]+$"))] | sort_by(.number) | last | if . == null then "" else "\(.number) \(.head.ref)" end')"
-          if [ -n "$existing" ]; then
-            read -r number target <<<"$existing"
+          if [ -n "$target" ]; then
             oid="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${branch}" --jq .sha)"
             gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/heads/${target}" -f sha="${oid}" -F force=true
             gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${branch}"
