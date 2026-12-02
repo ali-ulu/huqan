@@ -55,18 +55,29 @@ set -euo pipefail
 printf '%s\\n' "$*" >> "$GH_CALLS"
 
 jqexpr=""
+hasjq=""
+hasslurp=""
 url=""
 previous=""
 for arg in "$@"; do
-  if [ "$previous" = "--jq" ]; then jqexpr="$arg"; fi
+  if [ "$previous" = "--jq" ]; then jqexpr="$arg"; hasjq=1; fi
+  if [ "$arg" = "--slurp" ]; then hasslurp=1; fi
   case "$arg" in repos/*) url="$arg" ;; esac
   previous="$arg"
 done
 
+# gh 2.x refuses this combination; a step that reintroduces it must fail here
+# rather than in a nightly run that only reports it the next morning.
+if [ -n "$hasjq" ] && [ -n "$hasslurp" ]; then
+  echo "the --slurp option is not supported with --jq or --template" >&2
+  exit 1
+fi
+
 case "$url" in
   */pulls?state=open*)
-    # gh api --paginate --slurp hands jq one array of pages.
-    jq -c '[.]' "$GH_PULLS" | jq -r "$jqexpr"
+    # gh api --paginate --slurp prints one array of pages; the step pipes it
+    # through the real jq.
+    jq -c '[.]' "$GH_PULLS"
     exit 0
     ;;
   */commits/*)
