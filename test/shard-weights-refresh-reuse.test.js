@@ -63,20 +63,22 @@ for arg in "$@"; do
   previous="$arg"
 done
 
-if [ "\${1:-}" = "pr" ] && [ "\${2:-}" = "list" ]; then
-  jq -r "$jqexpr" "$GH_PR_LIST"
-  exit 0
-fi
+case "$url" in
+  */pulls?state=open*)
+    # gh api --paginate --slurp hands jq one array of pages.
+    jq -c '[.]' "$GH_PULLS" | jq -r "$jqexpr"
+    exit 0
+    ;;
+  */commits/*)
+    printf '{"sha":"%s","files":[]}\\n' "$GH_OID" | jq -r "$jqexpr"
+    exit 0
+    ;;
+esac
 if [ "\${1:-}" = "pr" ]; then
   echo "https://example.invalid/pull/1"
   exit 0
 fi
-case "$url" in
-  */commits/*)
-    printf '{"sha":"%s","files":[]}\\n' "$GH_OID" | jq -r "$jqexpr"
-    ;;
-  *) echo '{}' ;;
-esac
+echo '{}'
 `;
 
 const NODE_SHIM = `#!/usr/bin/env bash
@@ -85,6 +87,17 @@ echo "committed $NODE_OID to $NODE_BRANCH"
 if [ "$NODE_CHANGED" = "true" ]; then echo "changed=true"; else echo "changed=false"; fi
 `;
 
+const REPOSITORY = 'ali-ulu/huqan';
+
+/** One entry of `GET /repos/{owner}/{repo}/pulls`, narrowed to what the step reads. */
+function pullRequest(number, ref, { fork = false } = {}) {
+  return {
+    number,
+    head: { ref, repo: { full_name: fork ? 'someone-else/huqan' : REPOSITORY } },
+    base: { repo: { full_name: REPOSITORY } },
+  };
+}
+
 /** Run the publish step with a fixture of open pull requests. */
 function runStep({ openPullRequests, changed = 'true' }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'huqan-shard-refresh-'));
@@ -92,7 +105,7 @@ function runStep({ openPullRequests, changed = 'true' }) {
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, 'gh'), GH_SHIM, { mode: 0o755 });
   fs.writeFileSync(path.join(bin, 'node'), NODE_SHIM, { mode: 0o755 });
-  fs.writeFileSync(path.join(dir, 'prs.json'), JSON.stringify(openPullRequests));
+  fs.writeFileSync(path.join(dir, 'pulls.json'), JSON.stringify(openPullRequests));
   fs.writeFileSync(path.join(dir, 'calls.log'), '');
 
   const script = publishScript();
@@ -103,12 +116,12 @@ function runStep({ openPullRequests, changed = 'true' }) {
       ...process.env,
       PATH: `${bin}:${process.env.PATH}`,
       GH_TOKEN: 'test-token',
-      GITHUB_REPOSITORY: 'ali-ulu/huqan',
+      GITHUB_REPOSITORY: REPOSITORY,
       GITHUB_RUN_ID: RUN_ID,
       GITHUB_SERVER_URL: 'https://github.com',
       GITHUB_STEP_SUMMARY: path.join(dir, 'summary.md'),
       GH_CALLS: path.join(dir, 'calls.log'),
-      GH_PR_LIST: path.join(dir, 'prs.json'),
+      GH_PULLS: path.join(dir, 'pulls.json'),
       GH_OID: OID,
       NODE_OID: OID,
       NODE_BRANCH: TEMP_BRANCH,
@@ -124,16 +137,16 @@ function runStep({ openPullRequests, changed = 'true' }) {
   return { result, calls, summary };
 }
 
-const OPEN_REFRESH = { number: 4666, headRefName: 'ci/shard-weights-111' };
+const OPEN_REFRESH = pullRequest(4666, 'ci/shard-weights-111');
 
 test('an open refresh pull request is reused instead of a second one being opened', { skip: SKIP }, () => {
   const { result, calls, summary } = runStep({ openPullRequests: [OPEN_REFRESH] });
 
   assert.equal(result.status, 0, result.stderr);
   assert.doesNotMatch(calls, /^pr create/m, 'no second refresh pull request may be opened');
-  assert.match(calls, new RegExp(`--method PATCH repos/ali-ulu/huqan/git/refs/heads/${OPEN_REFRESH.headRefName} -f sha=${OID} -F force=true`),
+  assert.match(calls, new RegExp(`--method PATCH repos/${REPOSITORY}/git/refs/heads/${OPEN_REFRESH.head.ref} -f sha=${OID} -F force=true`),
     'the open refresh branch must move onto the commit just built');
-  assert.match(calls, new RegExp(`--method DELETE repos/ali-ulu/huqan/git/refs/heads/${TEMP_BRANCH}`),
+  assert.match(calls, new RegExp(`--method DELETE repos/${REPOSITORY}/git/refs/heads/${TEMP_BRANCH}`),
     'the temporary branch the commit was created on must be removed');
   assert.match(calls, /^pr edit 4666 --body-file pr-body\.md/m, 'the reused pull request keeps an accurate body');
   assert.match(summary, /Refreshed the open pull request #4666/);
@@ -142,12 +155,15 @@ test('an open refresh pull request is reused instead of a second one being opene
 test('the newest open refresh pull request wins, not the first one listed', { skip: SKIP }, () => {
   const { result, calls } = runStep({
     openPullRequests: [
-      { number: 4666, headRefName: 'ci/shard-weights-111' },
-      { number: 4671, headRefName: 'ci/shard-weights-222' },
-      { number: 4600, headRefName: 'feature/unrelated' },
+      pullRequest(4666, 'ci/shard-weights-111'),
+      pullRequest(4671, 'ci/shard-weights-222'),
+      pullRequest(4600, 'feature/unrelated'),
       // A hand-made branch that merely shares the prefix is not a refresh PR:
       // matching it would let the nightly force-move someone else's work.
-      { number: 4680, headRefName: 'ci/shard-weights-reuse-open-pr' },
+      pullRequest(4680, 'ci/shard-weights-reuse-open-pr'),
+      // A fork can carry the same head branch name; its ref is not in this
+      // repository, so the PATCH below could not move it.
+      pullRequest(4699, 'ci/shard-weights-333', { fork: true }),
     ],
   });
 
@@ -156,11 +172,27 @@ test('the newest open refresh pull request wins, not the first one listed', { sk
   assert.doesNotMatch(calls, /git\/refs\/heads\/ci\/shard-weights-111/);
   assert.doesNotMatch(calls, /feature\/unrelated/);
   assert.doesNotMatch(calls, /ci\/shard-weights-reuse-open-pr/);
+  assert.doesNotMatch(calls, /ci\/shard-weights-333/);
+});
+
+test('the refresh pull request is found beyond the first page of open pull requests', { skip: SKIP }, () => {
+  // `gh pr list` stops at a page boundary and would miss #999 here, which is
+  // exactly how a duplicate refresh PR used to be opened.
+  const openPullRequests = Array.from({ length: 120 }, (unused, index) => pullRequest(800 + index, `feature/filler-${index}`));
+  openPullRequests.push(pullRequest(999, 'ci/shard-weights-222'));
+
+  const { result, calls } = runStep({ openPullRequests });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(calls, /^api --paginate --slurp repos\/ali-ulu\/huqan\/pulls\?state=open&per_page=100/m,
+    'every page is read, not just the first one');
+  assert.match(calls, /git\/refs\/heads\/ci\/shard-weights-222/);
+  assert.doesNotMatch(calls, /^pr create/m);
 });
 
 test('no open refresh pull request still opens one from the fresh branch', { skip: SKIP }, () => {
   const { result, calls } = runStep({
-    openPullRequests: [{ number: 4600, headRefName: 'feature/unrelated' }],
+    openPullRequests: [pullRequest(4600, 'feature/unrelated')],
   });
 
   assert.equal(result.status, 0, result.stderr);

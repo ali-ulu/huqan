@@ -1094,8 +1094,14 @@ jobs:
           # one instead: point its branch at the commit just built (verified, and
           # based on current main), refresh its body, and drop the temporary
           # branch that commit was created on.
-          existing="$(gh pr list --state open --limit 100 --json number,headRefName \
-            --jq '[.[] | select(.headRefName | test("^ci/shard-weights-[0-9]+$"))] | sort_by(.number) | last | if . == null then "" else "\(.number) \(.headRefName)" end')"
+          #
+          # Every page is read: a capped listing misses the refresh PR once
+          # enough PRs are open and opens a duplicate, which is the bug this
+          # avoids. A fork's branch lives in another repository, so a same-named
+          # head there is not ours to move.
+          existing="$(gh api --paginate --slurp \
+            "repos/${GITHUB_REPOSITORY}/pulls?state=open&per_page=100" \
+            --jq '[.[][] | select(.head.repo.full_name == .base.repo.full_name) | select(.head.ref | test("^ci/shard-weights-[0-9]+$"))] | sort_by(.number) | last | if . == null then "" else "\(.number) \(.head.ref)" end')"
           if [ -n "$existing" ]; then
             read -r number target <<<"$existing"
             oid="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${branch}" --jq .sha)"
