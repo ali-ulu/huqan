@@ -19,6 +19,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -80,6 +81,10 @@ case "$url" in
     jq -c '[.]' "$GH_PULLS"
     exit 0
     ;;
+  */contents/*)
+    printf '{"sha":"%s"}\\n' "$GH_MAIN_BLOB" | jq -r "$jqexpr"
+    exit 0
+    ;;
   */commits/*)
     printf '{"sha":"%s","files":[]}\\n' "$GH_OID" | jq -r "$jqexpr"
     exit 0
@@ -110,12 +115,18 @@ function pullRequest(number, ref, { fork = false } = {}) {
 }
 
 /** Run the publish step with a fixture of open pull requests. */
-function runStep({ openPullRequests, changed = 'true' }) {
+function runStep({ openPullRequests, changed = 'true', dryRun = 'false', weightsDiffer = false }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'huqan-shard-refresh-'));
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, 'gh'), GH_SHIM, { mode: 0o755 });
   fs.writeFileSync(path.join(bin, 'node'), NODE_SHIM, { mode: 0o755 });
+  fs.mkdirSync(path.join(dir, 'config'));
+  const weights = '{"weights":{"kernel.test.js":1}}\n';
+  fs.writeFileSync(path.join(dir, 'config', 'shard-weights.json'), weights);
+  const mainBlob = weightsDiffer
+    ? '0000000000000000000000000000000000000000'
+    : createHash('sha1').update(`blob ${Buffer.byteLength(weights)}\0${weights}`).digest('hex');
   fs.writeFileSync(path.join(dir, 'pulls.json'), JSON.stringify(openPullRequests));
   fs.writeFileSync(path.join(dir, 'calls.log'), '');
 
@@ -129,11 +140,13 @@ function runStep({ openPullRequests, changed = 'true' }) {
       GH_TOKEN: 'test-token',
       GITHUB_REPOSITORY: REPOSITORY,
       GITHUB_RUN_ID: RUN_ID,
+      DRY_RUN: dryRun,
       GITHUB_SERVER_URL: 'https://github.com',
       GITHUB_STEP_SUMMARY: path.join(dir, 'summary.md'),
       GH_CALLS: path.join(dir, 'calls.log'),
       GH_PULLS: path.join(dir, 'pulls.json'),
       GH_OID: OID,
+      GH_MAIN_BLOB: mainBlob,
       NODE_OID: OID,
       NODE_BRANCH: TEMP_BRANCH,
       NODE_CHANGED: changed,
@@ -212,10 +225,56 @@ test('no open refresh pull request still opens one from the fresh branch', { ski
   assert.doesNotMatch(calls, /--method DELETE/);
 });
 
-test('unchanged weights touch no branch and no pull request', { skip: SKIP }, () => {
+test('unchanged weights write nothing', { skip: SKIP }, () => {
   const { result, calls, summary } = runStep({ openPullRequests: [OPEN_REFRESH], changed: 'false' });
 
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(calls.trim(), '', 'nothing is published when the weights already match main');
+  assert.doesNotMatch(calls, /--method (PATCH|DELETE)/);
+  assert.doesNotMatch(calls, /^pr (create|edit)/m);
+  assert.doesNotMatch(calls, /\/commits\//, 'no commit is created when the weights already match main');
   assert.match(summary, /already current/);
+});
+
+test('a dry run resolves the target and writes nothing', { skip: SKIP }, () => {
+  const { result, calls, summary } = runStep({ openPullRequests: [OPEN_REFRESH], dryRun: 'true' });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(calls, /^pr create/m);
+  assert.doesNotMatch(calls, /--method PATCH/);
+  assert.doesNotMatch(calls, /--method DELETE/);
+  assert.doesNotMatch(calls, /^pr edit/m);
+  assert.doesNotMatch(calls, /\/commits\//, 'a dry run must not create the signed commit either');
+  assert.match(calls, /pulls\?state=open/, 'the target is still resolved against the live API');
+  assert.match(summary, /Shard weights dry run/);
+  assert.match(summary, /The regenerated weights match main/);
+  assert.match(summary, /Would refresh the open pull request #4666 on `ci\/shard-weights-111`/);
+});
+
+test('a dry run compares against main, not against the checked-out branch', { skip: SKIP }, () => {
+  const { result, summary } = runStep({ openPullRequests: [], dryRun: 'true', weightsDiffer: true });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(summary, /The regenerated weights differ from main/);
+});
+
+test('a dry run with no open refresh pull request says it would open one', { skip: SKIP }, () => {
+  const { result, calls, summary } = runStep({ openPullRequests: [], dryRun: 'true' });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(calls, /^pr create/m);
+  assert.match(summary, /Would open a new pull request from `ci\/shard-weights-999`/);
+});
+
+test('a dispatch can run the refresh job, and it defaults to a dry run', () => {
+  const workflow = yaml.load(fs.readFileSync(WORKFLOW, 'utf8'));
+  const job = workflow.jobs['refresh-shard-weights'];
+
+  assert.match(String(job.if), /workflow_dispatch/, 'the job must be dispatchable, not schedule-only');
+  // A re-run retries failed shards only, so its sidecars describe part of the
+  // suite; publishing from them would drop the other shards' weights.
+  assert.match(String(job.if), /run_attempt == 1/, 'a re-run must not republish partial weights');
+  const input = workflow.on.workflow_dispatch.inputs.dry_run;
+  assert.ok(input, 'workflow_dispatch must declare a dry_run input');
+  assert.equal(input.type, 'boolean');
+  assert.equal(input.default, true, 'a manual run publishes only when asked');
 });
