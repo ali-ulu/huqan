@@ -1046,8 +1046,10 @@ jobs:
     name: Refresh shard weights
     needs: [runtime-test]
     # A dispatch is the same full-suite pass, run on demand, so the publish step
-    # can be exercised against the real API before it next runs unattended.
-    if: ${{ always() && ((github.event_name == 'schedule' && github.run_attempt == 1) || github.event_name == 'workflow_dispatch') }}
+    # can be exercised against the real API before it next runs unattended. The
+    # first attempt only: a re-run uploads sidecars for the retried shards alone,
+    # and the regenerated file would describe part of the suite.
+    if: ${{ always() && github.run_attempt == 1 && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -1097,17 +1099,16 @@ jobs:
           # decision against the live API without touching a ref or a PR. The
           # input defaults to true: a manual run publishes only when asked.
           if [ "${DRY_RUN}" = "true" ]; then
-            weights_diff="$(git diff --stat -- config/shard-weights.json || true)"
+            # The checkout may be a branch, while the publish compares against
+            # current main. Compare blob ids so both answer the same question.
+            main_blob="$(gh api "repos/${GITHUB_REPOSITORY}/contents/config/shard-weights.json?ref=main" --jq .sha)"
             {
               echo "### Shard weights dry run"
               echo
-              if [ -n "$weights_diff" ]; then
-                echo "The regenerated weights differ from main:"
-                echo '```'
-                echo "$weights_diff"
-                echo '```'
-              else
+              if [ "${main_blob}" = "$(git hash-object config/shard-weights.json)" ]; then
                 echo "The regenerated weights match main: nothing would be published."
+              else
+                echo "The regenerated weights differ from main."
               fi
               if [ -n "$target" ]; then
                 echo "Would refresh the open pull request #${number} on \`${target}\`."
