@@ -1094,7 +1094,7 @@ jobs:
           # one instead: point its branch at the commit just built (verified, and
           # based on current main), refresh its body, and drop the temporary
           # branch that commit was created on.
-          existing="$(gh pr list --state open --json number,headRefName \
+          existing="$(gh pr list --state open --limit 100 --json number,headRefName \
             --jq '[.[] | select(.headRefName | test("^ci/shard-weights-[0-9]+$"))] | sort_by(.number) | last | if . == null then "" else "\(.number) \(.headRefName)" end')"
           if [ -n "$existing" ]; then
             read -r number target <<<"$existing"
