@@ -1098,10 +1098,11 @@ jobs:
           # Every page is read: a capped listing misses the refresh PR once
           # enough PRs are open and opens a duplicate, which is the bug this
           # avoids. A fork's branch lives in another repository, so a same-named
-          # head there is not ours to move.
+          # head there is not ours to move. `jq` is the pipeline stage because
+          # `gh api` refuses `--slurp` together with `--jq`.
           existing="$(gh api --paginate --slurp \
             "repos/${GITHUB_REPOSITORY}/pulls?state=open&per_page=100" \
-            --jq '[.[][] | select(.head.repo.full_name == .base.repo.full_name) | select(.head.ref | test("^ci/shard-weights-[0-9]+$"))] | sort_by(.number) | last | if . == null then "" else "\(.number) \(.head.ref)" end')"
+            | jq -r '[.[][] | select(.head.repo.full_name == .base.repo.full_name) | select(.head.ref | test("^ci/shard-weights-[0-9]+$"))] | sort_by(.number) | last | if . == null then "" else "\(.number) \(.head.ref)" end')"
           if [ -n "$existing" ]; then
             read -r number target <<<"$existing"
             oid="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${branch}" --jq .sha)"
