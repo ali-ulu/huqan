@@ -1058,7 +1058,7 @@ jobs:
           merge-multiple: true
       - name: Regenerate the weights from the measured timings
         run: node scripts/update-shard-weights.js artifacts --min=1.0
-      - name: Open a refresh pull request when the weights moved
+      - name: Publish the refreshed weights on the open refresh pull request
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -1087,6 +1087,24 @@ jobs:
             echo
             gh api "repos/${GITHUB_REPOSITORY}/commits/${branch}" --jq '.files[] | "\(.status)  \(.filename) (+\(.additions) -\(.deletions))"' || true
           } > pr-body.md
+          # The weights file is rewritten whole, so a second open refresh pull
+          # request can only carry an older measurement. Nightly runs used to
+          # pile one up per run (#4671, #4668, #4667, #4666) and every older one
+          # stayed unmergeable until a human closed it. Reuse the newest open
+          # one instead: point its branch at the commit just built (verified, and
+          # based on current main), refresh its body, and drop the temporary
+          # branch that commit was created on.
+          existing="$(gh pr list --state open --json number,headRefName \
+            --jq '[.[] | select(.headRefName | test("^ci/shard-weights-[0-9]+$"))] | sort_by(.number) | last | if . == null then "" else "\(.number) \(.headRefName)" end')"
+          if [ -n "$existing" ]; then
+            read -r number target <<<"$existing"
+            oid="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${branch}" --jq .sha)"
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/heads/${target}" -f sha="${oid}" -F force=true
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${branch}"
+            gh pr edit "${number}" --body-file pr-body.md
+            echo "Refreshed the open pull request #${number}; no new one opened." >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
           # Opening the PR needs the repository setting "Allow GitHub Actions
           # to create and approve pull requests". Without it the pushed branch
           # still needs a PR: fail the refresh and keep a manual recovery link.
