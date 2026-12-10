@@ -57,7 +57,7 @@ test('preserves array order and JSON primitive semantics', () => {
   assert.equal(encodeJsonStableV1(-0).toString('utf8'), '0');
   assert.equal(encodeJsonStableV1(null).toString('utf8'), 'null');
   assert.equal(encodeJsonStableV1(true).toString('utf8'), 'true');
-  assert.equal(encodeJsonStableV1('line\\nquote"').toString('utf8'), '"line\\\\nquote\\\""');
+  assert.equal(encodeJsonStableV1('line\\nquote"').toString('utf8'), '"line\\\\nquote\\""');
 });
 
 test('returns UTF-8 bytes without a BOM or trailing newline', () => {
