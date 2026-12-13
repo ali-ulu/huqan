@@ -211,6 +211,15 @@ describe('JSON mutation journal backup/restore', () => {
         && error.validation?.file === 'memory.mutations.json.log',
       'a line that is not a commit entry is refused too',
     );
+
+    fs.writeFileSync(path.join(backup.backupDir, 'memory.mutations.json.log'), liveLog);
+    fs.rmSync(path.join(backup.backupDir, 'memory.mutations.json'));
+    assert.throws(
+      () => restoreBackup({ ...opts, backupDir: backup.backupDir, keepLast: 5 }),
+      (error) => error?.code === 'RESTORE_SOURCE_INVALID'
+        && error.validation?.file === 'memory.mutations.json.log',
+      'a log without its base is refused: it would fold over the live base',
+    );
   });
 
   it('a restore that drops a stale live log reports the removal', () => {
