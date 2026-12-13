@@ -1184,6 +1184,10 @@
       "context": "Knowledge",
       "evidence": "ownership-map-2446.md#R-PROV-K"
     },
+    "lib/mutation-journal-log.js": {
+      "context": "Knowledge",
+      "evidence": "ownership-map-2446.md#R-PROV-K"
+    },
     "lib/temporal-qualifier.js": {
       "context": "Knowledge",
       "evidence": "ownership-map-2446.md#R-VERIFY-K"

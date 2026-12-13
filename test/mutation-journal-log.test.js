@@ -44,13 +44,20 @@ test('a commit appends one record instead of rewriting the journal', t => {
   const graph = makeGraph(tmpDir(t, 'append'));
   graph.runMutationOnce('op-1', () => ({ ok: true }));
   const journalPath = graph.jsonJournalPath();
-  const baseBytes = fs.readFileSync(journalPath);
-  const baseMtime = fs.statSync(journalPath).mtimeMs;
+  const before = fs.openSync(journalPath, 'r');
+  const baseBytes = fs.readFileSync(before);
+  const baseMtime = fs.fstatSync(before).mtimeMs;
+  fs.closeSync(before);
 
   for (let index = 2; index <= 60; index += 1) graph.runMutationOnce(`op-${index}`, () => ({ ok: true }));
 
-  assert.deepEqual(fs.readFileSync(journalPath), baseBytes, 'the base file is not rewritten by commits');
-  assert.equal(fs.statSync(journalPath).mtimeMs, baseMtime, 'the base mtime does not move');
+  const after = fs.openSync(journalPath, 'r');
+  try {
+    assert.deepEqual(fs.readFileSync(after), baseBytes, 'the base file is not rewritten by commits');
+    assert.equal(fs.fstatSync(after).mtimeMs, baseMtime, 'the base mtime does not move');
+  } finally {
+    fs.closeSync(after);
+  }
   assert.equal(logLines(journalPath).length, 60, 'every commit adds exactly one log record');
   assert.equal(readMutationJournal(journalPath).operations['op-60'].status, 'completed');
 });

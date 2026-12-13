@@ -208,10 +208,8 @@ const BASE_CLASSIFIED = Object.freeze({
     role: 'evidence',
     why: 'writes the allowlist-projected public form of a trust receipt to a caller-named export path',
   }),
-  'lib/mutation-journal-lock.js': Object.freeze({
-    role: 'evidence',
-    why: 'the durable mutation journal lock; losing it would break replay idempotency',
-  }),
+  'lib/mutation-journal-lock.js': Object.freeze({ role: 'evidence', why: 'the durable mutation journal lock; losing it would break replay idempotency' }),
+  'lib/mutation-journal-log.js': Object.freeze({ role: 'evidence', why: 'appends one record per committed mutation to the journal log beside the base and folds it back on compaction; append-only, so a lost record would break replay idempotency' }),
   'lib/fitness-history.js': Object.freeze({
     role: 'evidence',
     why: 'appends the fitness history series under the resolved state directory; append-only, never rewritten',
