@@ -32,6 +32,7 @@ const { after, describe, it } = require('node:test');
 const Graph = require('../graph');
 const { createBackup, previewRestore, restoreBackup } = require('../backupRestore');
 const { readMutationJournal } = require('../lib/mutation-journal');
+const { compactMutationJournal } = require('../lib/mutation-journal-log');
 const { resolveRuntimePaths } = require('../lib/storage/backup-restore-paths');
 const { buildCanonicalReceiptPayload } = require('../lib/receipt/canonical-receipt');
 const {
@@ -435,6 +436,8 @@ it('a log-only backup replaces the live journal instead of folding into it', () 
   const opts = makeHarness('log-only-restore');
   const graph = new Graph({ memoryPath: opts.memoryPath, useSQLite: false, noLoad: true });
   try { graph.runMutationOnce('op-live', () => ({ n: 1 })); } finally { graph.close(); }
+  compactMutationJournal(opts.journalPath);
+  assert.ok(readMutationJournal(opts.journalPath).operations['op-live'], 'the live operation is in the base');
   const logOnlyDir = path.join(resolveRuntimePaths(opts).backupBaseDir, 'log-only');
   fs.mkdirSync(logOnlyDir, { recursive: true });
   fs.writeFileSync(path.join(logOnlyDir, 'memory.mutations.json.log'),
@@ -443,9 +446,37 @@ it('a log-only backup replaces the live journal instead of folding into it', () 
     backupId: 'log-only', schemaVersion: 1, files: ['memory.mutations.json.log'],
   }));
 
+  const preview = previewRestore({ ...opts, backupDir: logOnlyDir });
+  const baseEntry = preview.scope.files.find(file => file.name === 'memory.mutations.json');
+  assert.equal(baseEntry.action, 'replace', 'the preview names the base it will replace');
+  assert.equal(baseEntry.conflict, true, 'and the conflict that replacement carries');
+
   restoreBackup({ ...opts, backupDir: logOnlyDir, keepLast: 5 });
 
   const journal = readMutationJournal(opts.journalPath);
   assert.deepEqual(Object.keys(journal.operations), ['op-saved'],
     'the live operation does not survive a log-only restore');
+});
+
+it('a backup with no journal file leaves the live journal alone', () => {
+  const opts = makeHarness('no-journal-backup');
+  const graph = new Graph({ memoryPath: opts.memoryPath, useSQLite: false, noLoad: true });
+  try {
+    graph.runMutationOnce('op-compacted', () => ({ n: 1 }));
+    graph.runMutationOnce('op-appended', () => ({ n: 2 }));
+  } finally { graph.close(); }
+  const backup = createBackup({ ...opts, backupId: 'jbr-no-journal', keepLast: 5 });
+  fs.rmSync(path.join(backup.backupDir, 'memory.mutations.json'), { force: true });
+  fs.rmSync(path.join(backup.backupDir, 'memory.mutations.json.log'), { force: true });
+  const manifestPath = path.join(backup.backupDir, 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  manifest.files = manifest.files.filter(name => !name.startsWith('memory.mutations.json'));
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+  const before = fs.readFileSync(opts.journalPath, 'utf8');
+
+  restoreBackup({ ...opts, backupDir: backup.backupDir, keepLast: 5 });
+
+  assert.equal(fs.readFileSync(opts.journalPath, 'utf8'), before, 'the live base is untouched');
+  assert.ok(fs.existsSync(`${opts.journalPath}.log`), 'the live log is not dropped for a backup that never had one');
+  assert.deepEqual(Object.keys(readMutationJournal(opts.journalPath).operations).sort(), ['op-appended', 'op-compacted']);
 });
