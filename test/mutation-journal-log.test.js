@@ -169,3 +169,21 @@ test('the in-session cache notices a log another writer appended to', t => {
 
   assert.equal(graph.readJsonJournal().operations['op-b'].status, 'completed');
 });
+
+test('a log line that cannot be trusted fails the read closed', t => {
+  const journalPath = path.join(tmpDir(t, 'corrupt'), 'memory.mutations.json');
+  fs.writeFileSync(journalPath, JSON.stringify({ operations: {}, receipts: {}, chainTips: {}, receiptsById: {}, seals: {} }));
+  const logPath = journalLogPath(journalPath);
+  const cases = [
+    ['{"t":"entry","op":"op-1","entry":{}}\nnot json\n', /not valid JSON/u],
+    ['{"t":"entry","op":"op-1","entry":{}}\n{"t":"other","op":"op-2"}\n', /not a commit entry/u],
+    ['{"t":"entry","op":"op-1","entry":{"operations":5}}\n', /operations is not an object/u],
+  ];
+  for (const [text, expected] of cases) {
+    fs.writeFileSync(logPath, text);
+    assert.throws(() => readMutationJournal(journalPath), expected);
+  }
+  fs.rmSync(logPath);
+  fs.mkdirSync(logPath);
+  assert.throws(() => readMutationJournal(journalPath), /journal log could not be read/u);
+});

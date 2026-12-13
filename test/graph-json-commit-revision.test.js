@@ -266,3 +266,48 @@ test('a staging failure drops the after-images it had already written', () => {
   assert.equal(fs.existsSync(redoPathFor(graph.jsonJournalPath())), false);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('a redo record written by an older version still recovers', () => {
+  const { graph, memoryPath } = makeGraph('legacy-redo');
+  graph.runMutationOnce('op-legacy-before', () => { graph.addNode('eski', 'Eski'); return { ok: true }; });
+  const targets = { memory: memoryPath, embeddings: graph._embeddingPath, journal: graph.jsonJournalPath() };
+  const after = {
+    memory: Buffer.from(JSON.stringify({ nodes: { legacy: { id: 'legacy', label: 'Legacy', workspaceId: 'default' } }, edges: {}, embeddings: {} })),
+    embeddings: Buffer.from('{}'),
+    journal: Buffer.from(JSON.stringify(emptyJournal())),
+  };
+  const files = {};
+  for (const name of Object.keys(targets)) {
+    const staged = `${targets[name]}.staged`;
+    fs.writeFileSync(staged, after[name]);
+    files[name] = { path: targets[name], beforeHash: sha256(fs.readFileSync(targets[name])), afterHash: sha256(after[name]), staged };
+  }
+  const redoPath = redoPathFor(targets.journal);
+  fs.writeFileSync(redoPath, JSON.stringify({ version: 2, operationId: 'op-legacy-redo',
+    createdAt: new Date().toISOString(), files }));
+
+  assert.equal(recoverJsonTransaction(graph), true);
+  assert.deepEqual(fs.readFileSync(memoryPath), after.memory, 'the older record publishes its journal file');
+  assert.equal(fs.existsSync(redoPath), false, 'a completed recovery removes its record');
+});
+
+test('a redo record that does not describe this store is refused', () => {
+  const { graph, memoryPath } = makeGraph('redo-refused');
+  const embeddings = graph._embeddingPath, journalPath = graph.jsonJournalPath();
+  const redoPath = redoPathFor(journalPath);
+  const entry = file => ({ path: file, beforeHash: 'a'.repeat(64), afterHash: 'b'.repeat(64), staged: `${file}.staged` });
+  const write = record => fs.writeFileSync(redoPath, JSON.stringify({
+    createdAt: new Date().toISOString(), operationId: 'op-refused', ...record }));
+  const current = { version: 3, files: { memory: entry(memoryPath), embeddings: entry(embeddings) } };
+
+  write({ ...current, journal: { operationId: '' } });
+  assert.throws(() => recoverJsonTransaction(graph), /journal entry is invalid/u);
+  write({ ...current, journal: { operationId: 'op-refused', entry: {} }, extra: true });
+  assert.throws(() => recoverJsonTransaction(graph), /unknown or missing fields/u);
+  write({ version: 2, files: { memory: entry(memoryPath) } });
+  assert.throws(() => recoverJsonTransaction(graph), /unknown or missing fields/u);
+  write({ version: 2, files: { memory: { ...entry(memoryPath), staged: `${memoryPath}.elsewhere` },
+    embeddings: entry(embeddings), journal: entry(journalPath) } });
+  assert.throws(() => recoverJsonTransaction(graph), /staged after-image path does not match/u);
+  fs.rmSync(redoPath, { force: true });
+});
