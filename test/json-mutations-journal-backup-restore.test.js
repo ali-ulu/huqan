@@ -30,7 +30,7 @@ const path = require('node:path');
 const { after, describe, it } = require('node:test');
 
 const Graph = require('../graph');
-const { createBackup, restoreBackup } = require('../backupRestore');
+const { createBackup, previewRestore, restoreBackup } = require('../backupRestore');
 const { readMutationJournal } = require('../lib/mutation-journal');
 const { resolveRuntimePaths } = require('../lib/storage/backup-restore-paths');
 const { buildCanonicalReceiptPayload } = require('../lib/receipt/canonical-receipt');
@@ -184,6 +184,54 @@ describe('JSON mutation journal backup/restore', () => {
     restoreBackup({ ...opts, backupDir: legacyDir, keepLast: 5 });
     assert.equal(fs.existsSync(logPath), false, 'the live log would fold over the restored base');
     assert.deepEqual(Object.keys(readMutationJournal(opts.journalPath).operations), ['op-old']);
+  });
+
+  it('a backup log that would not replay is rejected before live state is replaced', () => {
+    const opts = makeHarness('corrupt-log');
+    const graph = new Graph({ memoryPath: opts.memoryPath, useSQLite: false, noLoad: true });
+    try { graph.runMutationOnce('op-live', () => ({ n: 1 })); } finally { graph.close(); }
+    const logPath = `${opts.journalPath}.log`;
+    const liveLog = fs.readFileSync(logPath);
+
+    const backup = createBackup({ ...opts, backupId: 'jbr-corrupt-log', keepLast: 5 });
+    fs.writeFileSync(path.join(backup.backupDir, 'memory.mutations.json.log'), 'not-json\n');
+
+    assert.throws(
+      () => restoreBackup({ ...opts, backupDir: backup.backupDir, keepLast: 5 }),
+      (error) => error?.code === 'RESTORE_SOURCE_INVALID'
+        && error.validation?.file === 'memory.mutations.json.log',
+    );
+    assert.deepEqual(fs.readFileSync(logPath), liveLog, 'the live log is untouched');
+    assert.deepEqual(Object.keys(readMutationJournal(opts.journalPath).operations), ['op-live']);
+
+    fs.writeFileSync(path.join(backup.backupDir, 'memory.mutations.json.log'), '{"t":"other"}\n');
+    assert.throws(
+      () => restoreBackup({ ...opts, backupDir: backup.backupDir, keepLast: 5 }),
+      (error) => error?.code === 'RESTORE_SOURCE_INVALID'
+        && error.validation?.file === 'memory.mutations.json.log',
+      'a line that is not a commit entry is refused too',
+    );
+  });
+
+  it('a restore that drops a stale live log reports the removal', () => {
+    const opts = makeHarness('legacy-log-preview');
+    const graph = new Graph({ memoryPath: opts.memoryPath, useSQLite: false, noLoad: true });
+    try { graph.runMutationOnce('op-live', () => ({ n: 1 })); } finally { graph.close(); }
+    const legacyDir = path.join(resolveRuntimePaths(opts).backupBaseDir, 'legacy-preview');
+    fs.mkdirSync(legacyDir, { recursive: true });
+    fs.copyFileSync(opts.memoryPath, path.join(legacyDir, 'memory.json'));
+    fs.writeFileSync(path.join(legacyDir, 'memory.mutations.json'), JSON.stringify({
+      operations: {}, receipts: {}, chainTips: {}, receiptsById: {}, seals: {},
+    }));
+    fs.writeFileSync(path.join(legacyDir, 'manifest.json'), JSON.stringify({
+      backupId: 'legacy-preview', schemaVersion: 1, files: ['memory.json', 'memory.mutations.json'],
+    }));
+
+    const preview = previewRestore({ ...opts, backupDir: legacyDir });
+    const logEntry = preview.scope.files.find(file => file.name === 'memory.mutations.json.log');
+    assert.equal(logEntry.action, 'remove', 'the preview names the removal it will perform');
+    const receipt = restoreBackup({ ...opts, backupDir: legacyDir, keepLast: 5 });
+    assert.deepEqual(receipt.receipt.removed, ['memory.mutations.json.log']);
   });
 
   it('backup → restore round trip keeps the receipt chain valid and replay idempotent (JSON mode)', () => {

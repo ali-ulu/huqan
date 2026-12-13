@@ -17,7 +17,7 @@ const crypto = require('node:crypto');
 
 const Graph = require('../graph');
 const { revision, snapshotHashes } = require('../lib/graph-json-snapshot');
-const { commitJsonTransaction, recoverJsonTransaction, redoPathFor } = require('../lib/graph-json-transaction');
+const { commitJsonTransaction, journalDelta, recoverJsonTransaction, redoPathFor } = require('../lib/graph-json-transaction');
 
 const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const emptyJournal = () => ({ operations: {}, receipts: {}, receiptsById: {}, chainTips: {}, seals: {} });
@@ -310,4 +310,12 @@ test('a redo record that does not describe this store is refused', () => {
     embeddings: entry(embeddings), journal: entry(journalPath) } });
   assert.throws(() => recoverJsonTransaction(graph), /staged after-image path does not match/u);
   fs.rmSync(redoPath, { force: true });
+});
+
+test('a journal delta keeps an operation named __proto__', () => {
+  const operations = JSON.parse('{"__proto__":{"status":"completed"}}');
+  const delta = journalDelta(emptyJournal(), { ...emptyJournal(), operations });
+  const serialized = JSON.parse(JSON.stringify(delta));
+  assert.deepEqual(serialized.operations['__proto__'], { status: 'completed' },
+    'a prototype-named operation must serialize, not vanish');
 });

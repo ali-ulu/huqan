@@ -187,3 +187,33 @@ test('a log line that cannot be trusted fails the read closed', t => {
   fs.mkdirSync(logPath);
   assert.throws(() => readMutationJournal(journalPath), /journal log could not be read/u);
 });
+
+test('a short write is completed instead of truncating the record', t => {
+  const dir = tmpDir(t, 'short-write');
+  const journalPath = path.join(dir, 'memory.mutations.json');
+  const partial = { ...fs, writeSync: (fd, buffer, offset, length, position) => fs.writeSync(fd, buffer, offset, Math.min(length, 5), position) };
+  appendJournalEntry(journalPath, 'op-short', entry('op-short'), partial);
+  const journal = readMutationJournal(journalPath);
+  assert.equal(journal.operations['op-short'].status, 'completed', 'the record must land whole');
+});
+
+test('the log is created as private as the base journal', { skip: process.platform === 'win32' }, t => {
+  const journalPath = path.join(tmpDir(t, 'log-mode'), 'memory.mutations.json');
+  appendJournalEntry(journalPath, 'op-mode', entry('op-mode'));
+  assert.equal(fs.statSync(journalLogPath(journalPath)).mode & 0o777, 0o600);
+});
+
+test('a corrupt base record is not masked by the log that replaces it', t => {
+  const journalPath = path.join(tmpDir(t, 'masked-base'), 'memory.mutations.json');
+  fs.writeFileSync(journalPath, JSON.stringify({ operations: { bad: null }, receipts: {}, chainTips: {}, receiptsById: {}, seals: {} }));
+  fs.writeFileSync(journalLogPath(journalPath), '{"t":"entry","op":"bad","entry":{"operations":{"bad":{"status":"completed"}}}}\n');
+  assert.throws(() => readMutationJournal(journalPath), /operation bad is not an object/u);
+});
+
+test('compaction retires the log without leaving a marker behind', t => {
+  const journalPath = path.join(tmpDir(t, 'compact-marker'), 'memory.mutations.json');
+  appendJournalEntry(journalPath, 'op-compact', entry('op-compact'));
+  compactMutationJournal(journalPath);
+  assert.equal(fs.existsSync(journalLogPath(journalPath)), false);
+  assert.equal(fs.existsSync(`${journalPath}.log.done`), false);
+});

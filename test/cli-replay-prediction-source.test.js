@@ -193,3 +193,19 @@ test('a source replaced during its read is refused', t => {
   invalid(() => openPredictionSource(f.file, f.opts));
   assert.equal(changed, true);
 });
+
+test('a linked or oversized journal log is refused before it reaches the reader', t => {
+  const f = fixture(t);
+  const logPath = `${f.file}.log`;
+  const target = path.join(f.dir, 'outside-log');
+  fs.writeFileSync(target, '{"t":"entry","op":"op-x","entry":{}}\n');
+  try { fs.symlinkSync(target, logPath, 'file'); }
+  catch (error) { if (!['EPERM', 'EACCES'].includes(error.code)) throw error; t.diagnostic('file symlink unavailable'); }
+  if (fs.existsSync(logPath)) invalid(() => openPredictionSource(f.file, f.opts));
+  fs.rmSync(logPath, { force: true });
+  assert.equal(openPredictionSource(f.file, f.opts).rows.length, 2, 'the base alone still reads');
+
+  fs.writeFileSync(logPath, '');
+  assert.equal(openPredictionSource(f.file, f.opts).rows.length, 2, 'an empty log folds into the base');
+  fs.rmSync(logPath, { force: true });
+});
