@@ -199,9 +199,11 @@ test('a linked or oversized journal log is refused before it reaches the reader'
   const logPath = `${f.file}.log`;
   const target = path.join(f.dir, 'outside-log');
   fs.writeFileSync(target, '{"t":"entry","op":"op-x","entry":{}}\n');
-  try { fs.symlinkSync(target, logPath, 'file'); }
-  catch (error) { if (!['EPERM', 'EACCES'].includes(error.code)) throw error; t.diagnostic('file symlink unavailable'); }
-  if (fs.existsSync(logPath)) invalid(() => openPredictionSource(f.file, f.opts));
+  const linked = (() => {
+    try { fs.symlinkSync(target, logPath, 'file'); return true; }
+    catch (error) { if (!['EPERM', 'EACCES'].includes(error.code)) throw error; t.diagnostic('file symlink unavailable'); return false; }
+  })();
+  if (linked) invalid(() => openPredictionSource(f.file, f.opts));
   fs.rmSync(logPath, { force: true });
   assert.equal(openPredictionSource(f.file, f.opts).rows.length, 2, 'the base alone still reads');
 
