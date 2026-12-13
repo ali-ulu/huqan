@@ -139,6 +139,51 @@ describe('JSON mutation journal backup/restore', () => {
     assert.deepEqual(JSON.parse(fs.readFileSync(opts.journalPath, 'utf8')), emptyJournal());
   });
 
+  it('packages the append-only log and restores the journal exactly as backed up', () => {
+    const opts = makeHarness('log-roundtrip');
+    const logPath = `${opts.journalPath}.log`;
+    const graph = new Graph({ memoryPath: opts.memoryPath, useSQLite: false, noLoad: true });
+    try {
+      graph.runMutationOnce('op-1', () => ({ n: 1 }));
+      graph.runMutationOnce('op-2', () => ({ n: 2 }));
+    } finally { graph.close(); }
+    assert.ok(fs.existsSync(logPath), 'the commits live in the log until compaction');
+
+    const backup = createBackup({ ...opts, backupId: 'jbr-log', keepLast: 5 });
+    assert.ok(backup.manifest.files.includes('memory.mutations.json.log'), 'the log is part of the package');
+
+    const later = new Graph({ memoryPath: opts.memoryPath, useSQLite: false, noLoad: true });
+    try { later.runMutationOnce('op-3', () => ({ n: 3 })); } finally { later.close(); }
+
+    restoreBackup({ ...opts, backupDir: backup.backupDir, keepLast: 5 });
+    assert.deepEqual(Object.keys(readMutationJournal(opts.journalPath).operations), ['op-1', 'op-2'],
+      'a post-backup entry does not come back');
+  });
+
+  it('a backup without a log drops the live log so stale entries cannot resurrect', () => {
+    const opts = makeHarness('legacy-log');
+    const graph = new Graph({ memoryPath: opts.memoryPath, useSQLite: false, noLoad: true });
+    try { graph.runMutationOnce('op-live', () => ({ n: 1 })); } finally { graph.close(); }
+    const logPath = `${opts.journalPath}.log`;
+    assert.ok(fs.existsSync(logPath));
+
+    // A pre-#4661 backup: one self-contained journal file and no log.
+    const legacyDir = path.join(opts.backupBaseDir, 'legacy');
+    fs.mkdirSync(legacyDir, { recursive: true });
+    fs.copyFileSync(opts.memoryPath, path.join(legacyDir, 'memory.json'));
+    fs.writeFileSync(path.join(legacyDir, 'memory.mutations.json'), JSON.stringify({
+      operations: { 'op-old': { status: 'completed', result: { n: 0 }, receiptId: null, committedAt: '2026-01-01T00:00:00.000Z' } },
+      receipts: {}, chainTips: {}, receiptsById: {}, seals: {},
+    }));
+    fs.writeFileSync(path.join(legacyDir, 'manifest.json'), JSON.stringify({
+      backupId: 'legacy', schemaVersion: 1, files: ['memory.json', 'memory.mutations.json'],
+    }));
+
+    restoreBackup({ ...opts, backupDir: legacyDir, keepLast: 5 });
+    assert.equal(fs.existsSync(logPath), false, 'the live log would fold over the restored base');
+    assert.deepEqual(Object.keys(readMutationJournal(opts.journalPath).operations), ['op-old']);
+  });
+
   it('backup → restore round trip keeps the receipt chain valid and replay idempotent (JSON mode)', () => {
     const opts = makeHarness('receipt-roundtrip');
     const graph = new Graph({ memoryPath: opts.memoryPath, useSQLite: false, noLoad: true });

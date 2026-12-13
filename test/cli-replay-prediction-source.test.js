@@ -8,6 +8,7 @@ const Graph = require('../graph');
 const { recordPrediction, recordOutcome, readPredictionPairs } = require('../lib/prediction-outcome-pairs');
 const { openPredictionSource } = require('../lib/cli-replay-prediction-source');
 const { openJournalConnection } = require('../lib/experience/journal-connection');
+const { compactMutationJournal } = require('../lib/mutation-journal-log');
 
 const AT = '2026-01-01T00:00:00.000Z';
 function input(id, workspaceId = 'default') {
@@ -29,6 +30,9 @@ function fixture(t, sqlite = false) {
         acceptance: { sourceRef: prediction.binding.sourceRefs[0], sourceHash: 'c'.repeat(64),
           scopeHash: prediction.binding.expectationHash, runId: `${id}:c1` } });
     }
+    // Fold the append-only log into the base (#4661) so the JSON fixture is one
+    // self-contained journal file, which is what these tests edit and snapshot.
+    if (!sqlite) compactMutationJournal(graph.jsonJournalPath());
     return { dir, file: sqlite ? graph._paths.dbPath : graph.jsonJournalPath(), pairs: readPredictionPairs(graph),
       opts: { workspaceId: 'default', asOf: new Date().toISOString() } };
   } finally { graph.close(); }

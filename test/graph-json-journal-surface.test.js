@@ -9,6 +9,7 @@ const path = require('node:path');
 const Graph = require('../graph');
 const { writeCurrentState, saveSnapshot } = require('../lib/graph-json-snapshot');
 const { commitJsonTransaction, recoverJsonTransaction, redoPathFor } = require('../lib/graph-json-transaction');
+const { readMutationJournal } = require('../lib/mutation-journal');
 const { readGraphSurfaceSource } = require('./helpers/graph-surface-source');
 
 const ROOT = path.join(__dirname, '..');
@@ -122,7 +123,10 @@ describe('Graph JSON journal surface is public (#2343, #2353)', { concurrency: f
     assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(paths.memoryPath, 'utf8'))).sort(),
       ['auditEvents', 'candidateClaims', 'edges', 'nodes']);
     assert.deepEqual(JSON.parse(fs.readFileSync(paths.embeddingPath, 'utf8')), { a: [7, 8, 9] });
-    assert.deepEqual(JSON.parse(fs.readFileSync(paths.journalPath, 'utf8')), journal);
+    assert.deepEqual(JSON.parse(JSON.stringify(readMutationJournal(paths.journalPath))).operations, journal.operations,
+      'the committed entry is part of the journal the next reader sees');
+    assert.ok(fs.existsSync(`${paths.journalPath}.log`),
+      'the entry is appended to the log instead of rewriting the base (#4661)');
     assert.equal(fs.existsSync(redoPathFor(paths.journalPath)), false,
       'a completed commit leaves no after-image behind');
     fs.rmSync(dir, { recursive: true, force: true });

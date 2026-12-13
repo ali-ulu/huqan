@@ -70,7 +70,9 @@ for (const operationId of HOSTILE_IDS) {
     graph.runMutationOnce(operationId, () => ({ ok: true }));
 
     const journalPath = graph.jsonJournalPath();
-    const persisted = JSON.parse(fs.readFileSync(journalPath, 'utf8'));
+    // The base and its append-only log are one journal (#4661), so read the
+    // folded view rather than only the base file.
+    const persisted = readMutationJournal(journalPath);
     assert.ok(
       Object.prototype.hasOwnProperty.call(persisted.operations, operationId),
       'the identifier must be persisted as an own property',

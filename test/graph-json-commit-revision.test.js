@@ -206,11 +206,26 @@ test('a version 1 record that carries its after-images still recovers', () => {
   const redoPath = redoPathFor(graph.jsonJournalPath());
   const redo = JSON.parse(fs.readFileSync(redoPath, 'utf8'));
   redo.version = 1;
+  delete redo.journal;
   for (const entry of Object.values(redo.files)) {
     const bytes = fs.readFileSync(entry.staged);
     entry.after = bytes.toString('base64');
     delete entry.staged;
   }
+  // A v1 record always named the journal as a third transaction file; a v3
+  // record appends the journal instead (#4661), so synthesize the file entry an
+  // older writer would have produced.
+  if (!fs.existsSync(graph.jsonJournalPath())) {
+    fs.writeFileSync(graph.jsonJournalPath(),
+      JSON.stringify({ operations: {}, receipts: {}, chainTips: {}, receiptsById: {}, seals: {} }));
+  }
+  const journalBytes = fs.readFileSync(graph.jsonJournalPath());
+  redo.files.journal = {
+    path: graph.jsonJournalPath(),
+    beforeHash: sha256(journalBytes),
+    afterHash: sha256(journalBytes),
+    after: journalBytes.toString('base64'),
+  };
   fs.writeFileSync(redoPath, JSON.stringify(redo));
   fs.rmSync(`${memoryPath}.staged`);
 
