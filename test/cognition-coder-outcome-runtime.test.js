@@ -30,7 +30,9 @@ function environment(t, { fail = false, approve = true, shared = null } = {}) {
   const root = path.join(directory, 'project'); fs.mkdirSync(root);
   const git = (...args) => execFileSync('git', args, { cwd: sourceRoot, encoding: 'utf8', windowsHide: true, stdio: 'pipe' }).trim();
   if (shared) {
-    for (const file of ['graph.json', 'graph.mutations.json', 'graph.embeddings.json', 'journal.db'])
+    // The journal is a base plus an append-only log; a copy without the log
+    // would restart from an empty history.
+    for (const file of ['graph.json', 'graph.mutations.json', 'graph.mutations.json.log', 'graph.embeddings.json', 'journal.db'])
       if (fs.existsSync(path.join(shared.directory, file)))
         fs.copyFileSync(path.join(shared.directory, file), path.join(directory, file));
   } else {

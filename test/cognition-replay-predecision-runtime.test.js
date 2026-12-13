@@ -16,10 +16,11 @@ const { createExperienceJournal } = require('../lib/experience/journal');
 const { openJournalConnection } = require('../lib/experience/journal-connection');
 const { readSealedRun } = require('../lib/experience/learning-intake');
 const { readPredictionPairs } = require('../lib/prediction-outcome-pairs');
+const { readMutationJournal } = require('../lib/mutation-journal');
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 function sourceBytes(files) {
-  return Object.fromEntries(files.flatMap(file => ['', '-wal', '-shm', '-journal', '.redo.json']
+  return Object.fromEntries(files.flatMap(file => ['', '-wal', '-shm', '-journal', '.redo.json', '.log']
     .map(suffix => `${file}${suffix}`)).filter(file => fs.existsSync(file))
     .map(file => [file, sha(fs.readFileSync(file))]));
 }
@@ -115,7 +116,7 @@ test('a fresh CLI binds one real two-candidate decision to its frozen prediction
   assert.ok(abstained.skipped.every(row => row.reason === 'prediction_source_required'));
   assert.deepEqual(sourceBytes([f.db, f.predictionFile]), before);
 
-  const original = JSON.parse(fs.readFileSync(f.predictionFile, 'utf8'));
+  const original = readMutationJournal(f.predictionFile);
   const changes = [
     ['expectation', prediction => { prediction.rewardContext.expected = 1; }],
     ['frame', prediction => { prediction.frameHash = 'e'.repeat(64); prediction.rewardContext.history.frameHash = prediction.frameHash; }],
