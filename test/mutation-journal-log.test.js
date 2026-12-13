@@ -217,3 +217,14 @@ test('compaction retires the log without leaving a marker behind', t => {
   assert.equal(fs.existsSync(journalLogPath(journalPath)), false);
   assert.equal(fs.existsSync(`${journalPath}.log.done`), false);
 });
+
+test('a corrupt log record is not repaired by the record that overwrites it', t => {
+  const journalPath = path.join(tmpDir(t, 'masked-record'), 'memory.mutations.json');
+  fs.writeFileSync(journalPath, JSON.stringify({ operations: {}, receipts: {}, chainTips: {}, receiptsById: {}, seals: {} }));
+  fs.writeFileSync(journalLogPath(journalPath), [
+    '{"t":"entry","op":"bad","entry":{"operations":{"bad":null}}}',
+    '{"t":"entry","op":"bad","entry":{"operations":{"bad":{"status":"completed"}}}}',
+    '',
+  ].join('\n'));
+  assert.throws(() => readMutationJournal(journalPath), /operation bad is not an object/u);
+});

@@ -2806,12 +2806,12 @@
       ],
       "sites": [
         {
-          "line": 62,
+          "line": 66,
           "capability": "fs_write",
           "call": "fs.renameSync"
         },
         {
-          "line": 76,
+          "line": 80,
           "capability": "fs_write",
           "call": "fs.rmSync"
         }
@@ -2831,12 +2831,12 @@
           "call": "fs.unlinkSync"
         },
         {
-          "line": 158,
+          "line": 160,
           "capability": "fs_write",
           "call": "fs.rmSync"
         },
         {
-          "line": 162,
+          "line": 164,
           "capability": "fs_write",
           "call": "fs.rmSync"
         }
@@ -2892,7 +2892,7 @@
       ],
       "sites": [
         {
-          "line": 63,
+          "line": 64,
           "capability": "process",
           "call": "spawnSync"
         }

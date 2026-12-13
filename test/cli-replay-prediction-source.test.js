@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const Graph = require('../graph');
 const { recordPrediction, recordOutcome, readPredictionPairs } = require('../lib/prediction-outcome-pairs');
 const { openPredictionSource } = require('../lib/cli-replay-prediction-source');
@@ -209,5 +210,26 @@ test('a linked or oversized journal log is refused before it reaches the reader'
 
   fs.writeFileSync(logPath, '');
   assert.equal(openPredictionSource(f.file, f.opts).rows.length, 2, 'an empty log folds into the base');
+  fs.rmSync(logPath, { force: true });
+});
+
+test('a FIFO log is refused instead of blocking the read', { skip: process.platform === 'win32' }, t => {
+  const f = fixture(t);
+  const logPath = `${f.file}.log`;
+  try { execFileSync('mkfifo', [logPath]); }
+  catch (error) { t.diagnostic(`mkfifo unavailable: ${error.code}`); return; }
+  invalid(() => openPredictionSource(f.file, f.opts));
+});
+
+test('a log created while the snapshot is taken is refused', t => {
+  const f = fixture(t), logPath = `${f.file}.log`, read = fs.readSync;
+  let changed = false;
+  t.mock.method(fs, 'readSync', function(file, ...args) {
+    const result = read.call(this, file, ...args);
+    if (typeof file === 'number' && !changed) { changed = true; fs.writeFileSync(logPath, ''); }
+    return result;
+  });
+  invalid(() => openPredictionSource(f.file, f.opts));
+  assert.equal(changed, true);
   fs.rmSync(logPath, { force: true });
 });
