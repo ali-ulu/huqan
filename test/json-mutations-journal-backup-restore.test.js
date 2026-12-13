@@ -212,13 +212,14 @@ describe('JSON mutation journal backup/restore', () => {
       'a line that is not a commit entry is refused too',
     );
 
-    fs.writeFileSync(path.join(backup.backupDir, 'memory.mutations.json.log'), liveLog);
     fs.rmSync(path.join(backup.backupDir, 'memory.mutations.json'));
+    fs.writeFileSync(path.join(backup.backupDir, 'memory.mutations.json.log'),
+      '{"t":"entry","op":"bad","entry":{"operations":5}}\n');
     assert.throws(
       () => restoreBackup({ ...opts, backupDir: backup.backupDir, keepLast: 5 }),
       (error) => error?.code === 'RESTORE_SOURCE_INVALID'
         && error.validation?.file === 'memory.mutations.json.log',
-      'a log without its base is refused: it would fold over the live base',
+      'a log-only backup is validated with the reader, not just shape-checked',
     );
   });
 
@@ -241,6 +242,7 @@ describe('JSON mutation journal backup/restore', () => {
     assert.equal(logEntry.action, 'remove', 'the preview names the removal it will perform');
     const receipt = restoreBackup({ ...opts, backupDir: legacyDir, keepLast: 5 });
     assert.deepEqual(receipt.receipt.removed, ['memory.mutations.json.log']);
+    assert.ok(!receipt.receipt.skipped.includes('memory.mutations.json.log'), 'a removal is not also a skip');
   });
 
   it('backup → restore round trip keeps the receipt chain valid and replay idempotent (JSON mode)', () => {
@@ -385,4 +387,46 @@ describe('JSON mutation journal backup/restore', () => {
     assert.equal(rows.length, 1);
     assert.deepEqual(validateReceiptChain(chainFromRows(rows)), { valid: true, brokenAt: null, reason: null });
   });
+});
+
+it('a journal that changes while it is copied is copied again, not mixed', t => {
+  const opts = makeHarness('journal-race');
+  const graph = new Graph({ memoryPath: opts.memoryPath, useSQLite: false, noLoad: true });
+  try { graph.runMutationOnce('op-live', () => ({ n: 1 })); } finally { graph.close(); }
+  const logPath = `${opts.journalPath}.log`;
+  const realCopy = fs.copyFileSync;
+  let bumped = false;
+  t.mock.method(fs, 'copyFileSync', function (source, destination, ...rest) {
+    const result = realCopy.call(this, source, destination, ...rest);
+    if (!bumped && source === opts.journalPath) {
+      bumped = true;
+      fs.appendFileSync(logPath, '{"t":"entry","op":"op-late","entry":{"operations":{"op-late":{"status":"completed"}}}}\n');
+    }
+    return result;
+  });
+
+  const backup = createBackup({ ...opts, backupId: 'jbr-race', keepLast: 5 });
+  assert.equal(bumped, true, 'the journal changed between the two copies');
+  const copied = readMutationJournal(path.join(backup.backupDir, 'memory.mutations.json'));
+  assert.deepEqual(Object.keys(copied.operations).sort(), ['op-late', 'op-live'],
+    'the backup holds one revision of the pair, with the late entry included');
+});
+
+it('a journal that never settles fails the backup instead of copying a mix', t => {
+  const opts = makeHarness('journal-race-exhausted');
+  const graph = new Graph({ memoryPath: opts.memoryPath, useSQLite: false, noLoad: true });
+  try { graph.runMutationOnce('op-live', () => ({ n: 1 })); } finally { graph.close(); }
+  const logPath = `${opts.journalPath}.log`;
+  const realCopy = fs.copyFileSync;
+  t.mock.method(fs, 'copyFileSync', function (source, destination, ...rest) {
+    const result = realCopy.call(this, source, destination, ...rest);
+    if (source === opts.journalPath) fs.appendFileSync(logPath, '{"t":"entry","op":"op-live","entry":{"operations":{}}}\n');
+    return result;
+  });
+  assert.throws(
+    () => createBackup({ ...opts, backupId: 'jbr-race-exhausted', keepLast: 5 }),
+    /mutation journal changed while it was copied/u,
+  );
+  assert.equal(fs.existsSync(path.join(resolveRuntimePaths(opts).backupBaseDir, 'jbr-race-exhausted')), false,
+    'no half-copied backup is published');
 });
