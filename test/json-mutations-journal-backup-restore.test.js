@@ -430,3 +430,22 @@ it('a journal that never settles fails the backup instead of copying a mix', t =
   assert.equal(fs.existsSync(path.join(resolveRuntimePaths(opts).backupBaseDir, 'jbr-race-exhausted')), false,
     'no half-copied backup is published');
 });
+
+it('a log-only backup replaces the live journal instead of folding into it', () => {
+  const opts = makeHarness('log-only-restore');
+  const graph = new Graph({ memoryPath: opts.memoryPath, useSQLite: false, noLoad: true });
+  try { graph.runMutationOnce('op-live', () => ({ n: 1 })); } finally { graph.close(); }
+  const logOnlyDir = path.join(resolveRuntimePaths(opts).backupBaseDir, 'log-only');
+  fs.mkdirSync(logOnlyDir, { recursive: true });
+  fs.writeFileSync(path.join(logOnlyDir, 'memory.mutations.json.log'),
+    '{"t":"entry","op":"op-saved","entry":{"operations":{"op-saved":{"status":"completed"}}}}\n');
+  fs.writeFileSync(path.join(logOnlyDir, 'manifest.json'), JSON.stringify({
+    backupId: 'log-only', schemaVersion: 1, files: ['memory.mutations.json.log'],
+  }));
+
+  restoreBackup({ ...opts, backupDir: logOnlyDir, keepLast: 5 });
+
+  const journal = readMutationJournal(opts.journalPath);
+  assert.deepEqual(Object.keys(journal.operations), ['op-saved'],
+    'the live operation does not survive a log-only restore');
+});

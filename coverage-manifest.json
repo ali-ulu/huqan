@@ -2831,17 +2831,17 @@
       ],
       "sites": [
         {
-          "line": 140,
+          "line": 153,
           "capability": "fs_write",
           "call": "fs.unlinkSync"
         },
         {
-          "line": 160,
+          "line": 173,
           "capability": "fs_write",
           "call": "fs.rmSync"
         },
         {
-          "line": 164,
+          "line": 177,
           "capability": "fs_write",
           "call": "fs.rmSync"
         }
