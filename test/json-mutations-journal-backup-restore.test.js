@@ -393,12 +393,12 @@ it('a journal that changes while it is copied is copied again, not mixed', t => 
   const opts = makeHarness('journal-race');
   const graph = new Graph({ memoryPath: opts.memoryPath, useSQLite: false, noLoad: true });
   try { graph.runMutationOnce('op-live', () => ({ n: 1 })); } finally { graph.close(); }
-  const logPath = `${opts.journalPath}.log`;
+  const logPath = resolveRuntimePaths(opts).journalLogPath;
   const realCopy = fs.copyFileSync;
   let bumped = false;
   t.mock.method(fs, 'copyFileSync', function (source, destination, ...rest) {
     const result = realCopy.call(this, source, destination, ...rest);
-    if (!bumped && source === opts.journalPath) {
+    if (!bumped && path.basename(source) === 'memory.mutations.json') {
       bumped = true;
       fs.appendFileSync(logPath, '{"t":"entry","op":"op-late","entry":{"operations":{"op-late":{"status":"completed"}}}}\n');
     }
@@ -416,11 +416,11 @@ it('a journal that never settles fails the backup instead of copying a mix', t =
   const opts = makeHarness('journal-race-exhausted');
   const graph = new Graph({ memoryPath: opts.memoryPath, useSQLite: false, noLoad: true });
   try { graph.runMutationOnce('op-live', () => ({ n: 1 })); } finally { graph.close(); }
-  const logPath = `${opts.journalPath}.log`;
+  const logPath = resolveRuntimePaths(opts).journalLogPath;
   const realCopy = fs.copyFileSync;
   t.mock.method(fs, 'copyFileSync', function (source, destination, ...rest) {
     const result = realCopy.call(this, source, destination, ...rest);
-    if (source === opts.journalPath) fs.appendFileSync(logPath, '{"t":"entry","op":"op-live","entry":{"operations":{}}}\n');
+    if (path.basename(source) === 'memory.mutations.json') fs.appendFileSync(logPath, '{"t":"entry","op":"op-live","entry":{"operations":{}}}\n');
     return result;
   });
   assert.throws(
