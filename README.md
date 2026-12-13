@@ -132,3 +132,7 @@ Versions up to `1.1.1` were published under AGPL-3.0-only and stay available und
 ---
 
 **Confidence is not truth. Verify before you trust.**
+
+---
+
+Built by [Ali Ulu](https://ai-ulu.com) · [ai-ulu.com](https://ai-ulu.com)
