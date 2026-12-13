@@ -167,8 +167,11 @@ describe('JSON mutation journal backup/restore', () => {
     const logPath = `${opts.journalPath}.log`;
     assert.ok(fs.existsSync(logPath));
 
-    // A pre-#4661 backup: one self-contained journal file and no log.
-    const legacyDir = path.join(opts.backupBaseDir, 'legacy');
+    // A pre-#4661 backup: one self-contained journal file and no log. The base
+    // is spelled through its real path because restore canonicalizes it (macOS
+    // /var -> /private/var).
+    fs.mkdirSync(opts.backupBaseDir, { recursive: true });
+    const legacyDir = path.join(fs.realpathSync.native(opts.backupBaseDir), 'legacy');
     fs.mkdirSync(legacyDir, { recursive: true });
     fs.copyFileSync(opts.memoryPath, path.join(legacyDir, 'memory.json'));
     fs.writeFileSync(path.join(legacyDir, 'memory.mutations.json'), JSON.stringify({
