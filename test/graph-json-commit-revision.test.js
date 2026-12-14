@@ -79,6 +79,61 @@ test('the snapshot hashes are the hashes of the files on disk', () => {
   });
 });
 
+test('the recorded state hash is the revision of the bytes a commit published', () => {
+  const { graph, memoryPath } = makeGraph('recorded-state-hash');
+  graph.runMutationOnce('op-recorded-state-hash', () => {
+    graph.addNode('fare', 'Fare');
+    return { ok: true };
+  });
+
+  assert.equal(graph._jsonSnapshotStateHash, graph._jsonSnapshotRevision,
+    'a commit must record the state it published without re-serializing it (#4655)');
+  assert.equal(graph._jsonSnapshotStateHash, JSON.stringify([
+    sha256(fs.readFileSync(memoryPath)),
+    sha256(fs.readFileSync(graph._embeddingPath)),
+  ]));
+});
+
+test('an unpublished in-memory change still blocks a reload over an external write', () => {
+  const { graph, memoryPath } = makeGraph('dirty-in-memory');
+  graph.runMutationOnce('op-clean', () => {
+    graph.addNode('temiz', 'Temiz');
+    return { ok: true };
+  });
+
+  // The process changes memory without committing. When another writer then
+  // replaces the file, reloading would discard that change, so the mutation
+  // must fail closed instead of silently reloading.
+  graph.addNode('kirli', 'Kirli');
+  const external = JSON.parse(fs.readFileSync(memoryPath, 'utf8'));
+  external.nodes.external = { id: 'external', label: 'External', workspaceId: 'default' };
+  fs.writeFileSync(memoryPath, JSON.stringify(external));
+
+  assert.throws(
+    () => graph.runMutationOnce('op-dirty', () => ({ ok: true })),
+    error => error.code === 'GRAPH_JSON_WRITE_CONFLICT',
+  );
+});
+
+test('an embedding-only in-memory change still blocks a reload over an external write', () => {
+  const { graph, memoryPath } = makeGraph('dirty-embedding');
+  graph.runMutationOnce('op-embedding-clean', () => {
+    graph.addNode('vektor', 'Vektor');
+    graph.assignEmbedding('vektor', [1]);
+    return { ok: true };
+  });
+
+  graph.assignEmbedding('vektor', [2]);
+  const external = JSON.parse(fs.readFileSync(memoryPath, 'utf8'));
+  external.nodes.external = { id: 'external', label: 'External', workspaceId: 'default' };
+  fs.writeFileSync(memoryPath, JSON.stringify(external));
+
+  assert.throws(
+    () => graph.runMutationOnce('op-embedding-dirty', () => ({ ok: true })),
+    error => error.code === 'GRAPH_JSON_WRITE_CONFLICT',
+  );
+});
+
 test('a supplied before-image hash cannot skip the disk check', () => {
   const { graph } = makeGraph('supplied-hash-mismatch');
   graph.runMutationOnce('op-supplied-hash', () => {
