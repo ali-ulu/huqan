@@ -1646,7 +1646,7 @@
     "lib/cognition/conversation-turn.js"
   ],
   "dependencies": {
-    "acorn": "8.19.0",
+    "acorn": "8.19.2",
     "better-sqlite3": "^13.0.3",
     "fast-xml-parser": "^5.2.5",
     "js-yaml": "^5.2.3",
