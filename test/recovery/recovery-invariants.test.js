@@ -17,6 +17,7 @@ const {
   RUNTIME_REASONS,
 } = require('../../lib/human-oversight-approval-runtime');
 const { emitGateTelemetry } = require('../../lib/gate-telemetry');
+const { readMutationJournal } = require('../../lib/mutation-journal');
 const {
   assertJournalConsistent,
   assertRecoveryInvariants,
@@ -413,10 +414,12 @@ test('T5 receipt-chain tampering is detected instead of being accepted silently'
   const { root, graph, journalPath } = fixture('huqan-recovery-tamper-');
   try {
     commitBaseline(graph);
-    const journal = JSON.parse(fs.readFileSync(journalPath, 'utf8'));
+    // Fold first: the commits live in the append-only log until compaction.
+    const journal = readMutationJournal(journalPath);
     const operationId = Object.keys(journal.receipts)[0];
     journal.receipts[operationId].canonicalPayload.provenanceId = 'tampered';
     fs.writeFileSync(journalPath, JSON.stringify(journal, null, 2));
+    fs.rmSync(`${journalPath}.log`, { force: true });
 
     assert.throws(
       () => assertJournalConsistent(journalPath),

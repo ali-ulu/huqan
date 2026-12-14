@@ -2,19 +2,19 @@
   "schemaVersion": "huqan.enforcement-coverage.v1",
   "establishes": "The inventory of call sites that can act on the world, and the recorded role of each. It does NOT establish that any site is enforced at run time: that would need call-graph analysis this build does not perform. A local alias, and a parameter or destructuring default whose right-hand side is a known binding, are followed; dynamic property access (`fs[name](...)`) and a handle that is never locally bound to a known namespace are invisible to it. Nor does any entry here describe what an approved process goes on to do: the guard evaluates the command it is shown, so a process it allowed can write, spawn and transmit without a further decision, and an action refused when requested directly succeeds silently when a permitted process performs it. That boundary decides what \"protected\" means for this package; it is demonstrated in test/subprocess-boundary.contract.test.js.",
   "totals": {
-    "files": 118,
-    "sites": 337,
+    "files": 119,
+    "sites": 344,
     "byCapability": {
       "process": 56,
       "egress": 25,
-      "fs_write": 256
+      "fs_write": 263
     },
     "byRole": {
       "enforcement": 63,
       "adapter_read": 11,
-      "operator_tool": 155,
+      "operator_tool": 158,
       "persistence": 73,
-      "evidence": 21,
+      "evidence": 25,
       "egress_operator_gated": 11,
       "unguarded": 3
     }
@@ -1181,34 +1181,29 @@
       ],
       "sites": [
         {
-          "line": 18,
+          "line": 19,
           "capability": "egress",
           "call": "globalThis.fetch"
         },
         {
-          "line": 82,
+          "line": 83,
           "capability": "fs_write",
           "call": "fs.mkdirSync"
         },
         {
-          "line": 92,
+          "line": 93,
           "capability": "process",
           "call": "actualSpawn"
         },
         {
-          "line": 102,
+          "line": 103,
           "capability": "fs_write",
           "call": "fs.mkdirSync"
         },
         {
-          "line": 103,
+          "line": 104,
           "capability": "process",
           "call": "execFileSync"
-        },
-        {
-          "line": 107,
-          "capability": "fs_write",
-          "call": "fs.writeFileSync"
         },
         {
           "line": 108,
@@ -1216,34 +1211,34 @@
           "call": "fs.writeFileSync"
         },
         {
-          "line": 165,
+          "line": 109,
+          "capability": "fs_write",
+          "call": "fs.writeFileSync"
+        },
+        {
+          "line": 166,
           "capability": "process",
           "call": "spawnSync"
         },
         {
-          "line": 175,
+          "line": 176,
           "capability": "process",
           "call": "spawnSync"
         },
         {
-          "line": 209,
+          "line": 210,
           "capability": "fs_write",
           "call": "fs.mkdirSync"
         },
         {
-          "line": 216,
+          "line": 217,
           "capability": "process",
           "call": "actualSpawn"
         },
         {
-          "line": 224,
+          "line": 225,
           "capability": "fs_write",
           "call": "fs.mkdirSync"
-        },
-        {
-          "line": 226,
-          "capability": "fs_write",
-          "call": "fs.copyFileSync"
         },
         {
           "line": 227,
@@ -1251,47 +1246,57 @@
           "call": "fs.copyFileSync"
         },
         {
-          "line": 241,
+          "line": 230,
+          "capability": "fs_write",
+          "call": "fs.copyFileSync"
+        },
+        {
+          "line": 232,
+          "capability": "fs_write",
+          "call": "fs.copyFileSync"
+        },
+        {
+          "line": 249,
           "capability": "process",
           "call": "execFileSync"
         },
         {
-          "line": 243,
+          "line": 251,
           "capability": "fs_write",
           "call": "fs.mkdirSync"
         },
         {
-          "line": 246,
+          "line": 254,
           "capability": "fs_write",
           "call": "fs.writeFileSync"
         },
         {
-          "line": 247,
+          "line": 255,
           "capability": "fs_write",
           "call": "fs.writeFileSync"
         },
         {
-          "line": 248,
+          "line": 256,
           "capability": "fs_write",
           "call": "fs.writeFileSync"
         },
         {
-          "line": 250,
+          "line": 258,
           "capability": "fs_write",
           "call": "fs.writeFileSync"
         },
         {
-          "line": 314,
+          "line": 322,
           "capability": "process",
           "call": "spawnSync"
         },
         {
-          "line": 331,
+          "line": 339,
           "capability": "fs_write",
           "call": "fs.writeFileSync"
         },
         {
-          "line": 334,
+          "line": 342,
           "capability": "process",
           "call": "spawnSync"
         }
@@ -2095,27 +2100,27 @@
       ],
       "sites": [
         {
-          "line": 130,
+          "line": 160,
           "capability": "fs_write",
           "call": "fs.renameSync"
         },
         {
-          "line": 138,
+          "line": 168,
           "capability": "fs_write",
           "call": "fs.unlinkSync"
         },
         {
-          "line": 156,
+          "line": 199,
           "capability": "fs_write",
           "call": "fs.unlinkSync"
         },
         {
-          "line": 236,
+          "line": 312,
           "capability": "fs_write",
           "call": "fs.unlinkSync"
         },
         {
-          "line": 245,
+          "line": 321,
           "capability": "fs_write",
           "call": "fs.unlinkSync"
         }
@@ -2428,6 +2433,36 @@
           "line": 63,
           "capability": "fs_write",
           "call": "fs.unlinkSync"
+        }
+      ]
+    },
+    {
+      "file": "lib/mutation-journal-log.js",
+      "role": "evidence",
+      "why": "appends one record per committed mutation to the journal log beside the base and folds it back on compaction; append-only, so a lost record would break replay idempotency",
+      "capabilities": [
+        "fs_write"
+      ],
+      "sites": [
+        {
+          "line": 56,
+          "capability": "fs_write",
+          "call": "fileSystem.openSync"
+        },
+        {
+          "line": 61,
+          "capability": "fs_write",
+          "call": "fileSystem.openSync"
+        },
+        {
+          "line": 112,
+          "capability": "fs_write",
+          "call": "fileSystem.unlinkSync"
+        },
+        {
+          "line": 129,
+          "capability": "fs_write",
+          "call": "fileSystem.unlinkSync"
         }
       ]
     },
@@ -2771,12 +2806,17 @@
       ],
       "sites": [
         {
-          "line": 62,
+          "line": 54,
+          "capability": "fs_write",
+          "call": "fs.rmSync"
+        },
+        {
+          "line": 86,
           "capability": "fs_write",
           "call": "fs.renameSync"
         },
         {
-          "line": 76,
+          "line": 100,
           "capability": "fs_write",
           "call": "fs.rmSync"
         }
@@ -2791,12 +2831,17 @@
       ],
       "sites": [
         {
-          "line": 144,
+          "line": 180,
+          "capability": "fs_write",
+          "call": "fs.unlinkSync"
+        },
+        {
+          "line": 200,
           "capability": "fs_write",
           "call": "fs.rmSync"
         },
         {
-          "line": 148,
+          "line": 204,
           "capability": "fs_write",
           "call": "fs.rmSync"
         }
@@ -2852,7 +2897,7 @@
       ],
       "sites": [
         {
-          "line": 63,
+          "line": 64,
           "capability": "process",
           "call": "spawnSync"
         }

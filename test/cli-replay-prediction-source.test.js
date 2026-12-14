@@ -4,10 +4,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const Graph = require('../graph');
 const { recordPrediction, recordOutcome, readPredictionPairs } = require('../lib/prediction-outcome-pairs');
 const { openPredictionSource } = require('../lib/cli-replay-prediction-source');
 const { openJournalConnection } = require('../lib/experience/journal-connection');
+const { compactMutationJournal } = require('../lib/mutation-journal-log');
 
 const AT = '2026-01-01T00:00:00.000Z';
 function input(id, workspaceId = 'default') {
@@ -29,6 +31,9 @@ function fixture(t, sqlite = false) {
         acceptance: { sourceRef: prediction.binding.sourceRefs[0], sourceHash: 'c'.repeat(64),
           scopeHash: prediction.binding.expectationHash, runId: `${id}:c1` } });
     }
+    // Fold the append-only log into the base (#4661) so the JSON fixture is one
+    // self-contained journal file, which is what these tests edit and snapshot.
+    if (!sqlite) compactMutationJournal(graph.jsonJournalPath());
     return { dir, file: sqlite ? graph._paths.dbPath : graph.jsonJournalPath(), pairs: readPredictionPairs(graph),
       opts: { workspaceId: 'default', asOf: new Date().toISOString() } };
   } finally { graph.close(); }
@@ -188,4 +193,43 @@ test('a source replaced during its read is refused', t => {
   });
   invalid(() => openPredictionSource(f.file, f.opts));
   assert.equal(changed, true);
+});
+
+test('a linked or oversized journal log is refused before it reaches the reader', t => {
+  const f = fixture(t);
+  const logPath = `${f.file}.log`;
+  const target = path.join(f.dir, 'outside-log');
+  fs.writeFileSync(target, '{"t":"entry","op":"op-x","entry":{}}\n');
+  const linked = (() => {
+    try { fs.symlinkSync(target, logPath, 'file'); return true; }
+    catch (error) { if (!['EPERM', 'EACCES'].includes(error.code)) throw error; t.diagnostic('file symlink unavailable'); return false; }
+  })();
+  if (linked) invalid(() => openPredictionSource(f.file, f.opts));
+  fs.rmSync(logPath, { force: true });
+  assert.equal(openPredictionSource(f.file, f.opts).rows.length, 2, 'the base alone still reads');
+
+  fs.writeFileSync(logPath, '');
+  assert.equal(openPredictionSource(f.file, f.opts).rows.length, 2, 'an empty log folds into the base');
+  fs.rmSync(logPath, { force: true });
+});
+
+test('a FIFO log is refused instead of blocking the read', { skip: process.platform === 'win32' }, t => {
+  const f = fixture(t);
+  const logPath = `${f.file}.log`;
+  try { execFileSync('mkfifo', [logPath]); }
+  catch (error) { t.diagnostic(`mkfifo unavailable: ${error.code}`); return; }
+  invalid(() => openPredictionSource(f.file, f.opts));
+});
+
+test('a log created while the snapshot is taken is refused', t => {
+  const f = fixture(t), logPath = `${f.file}.log`, read = fs.readSync;
+  let changed = false;
+  t.mock.method(fs, 'readSync', function(file, ...args) {
+    const result = read.call(this, file, ...args);
+    if (typeof file === 'number' && !changed) { changed = true; fs.writeFileSync(logPath, ''); }
+    return result;
+  });
+  invalid(() => openPredictionSource(f.file, f.opts));
+  assert.equal(changed, true);
+  fs.rmSync(logPath, { force: true });
 });

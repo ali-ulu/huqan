@@ -30,8 +30,10 @@ const path = require('node:path');
 const { after, describe, it } = require('node:test');
 
 const Graph = require('../graph');
-const { createBackup, restoreBackup } = require('../backupRestore');
+const { createBackup, previewRestore, restoreBackup } = require('../backupRestore');
 const { readMutationJournal } = require('../lib/mutation-journal');
+const { compactMutationJournal } = require('../lib/mutation-journal-log');
+const { resolveRuntimePaths } = require('../lib/storage/backup-restore-paths');
 const { buildCanonicalReceiptPayload } = require('../lib/receipt/canonical-receipt');
 const {
   GENESIS_PREVIOUS_HASH,
@@ -137,6 +139,111 @@ describe('JSON mutation journal backup/restore', () => {
     assert.equal(restored.ok, true);
     assert.ok(restored.restored.includes('memory.mutations.json'));
     assert.deepEqual(JSON.parse(fs.readFileSync(opts.journalPath, 'utf8')), emptyJournal());
+  });
+
+  it('packages the append-only log and restores the journal exactly as backed up', () => {
+    const opts = makeHarness('log-roundtrip');
+    const logPath = `${opts.journalPath}.log`;
+    const graph = new Graph({ memoryPath: opts.memoryPath, useSQLite: false, noLoad: true });
+    try {
+      graph.runMutationOnce('op-1', () => ({ n: 1 }));
+      graph.runMutationOnce('op-2', () => ({ n: 2 }));
+    } finally { graph.close(); }
+    assert.ok(fs.existsSync(logPath), 'the commits live in the log until compaction');
+
+    const backup = createBackup({ ...opts, backupId: 'jbr-log', keepLast: 5 });
+    assert.ok(backup.manifest.files.includes('memory.mutations.json.log'), 'the log is part of the package');
+
+    const later = new Graph({ memoryPath: opts.memoryPath, useSQLite: false, noLoad: true });
+    try { later.runMutationOnce('op-3', () => ({ n: 3 })); } finally { later.close(); }
+
+    restoreBackup({ ...opts, backupDir: backup.backupDir, keepLast: 5 });
+    assert.deepEqual(Object.keys(readMutationJournal(opts.journalPath).operations), ['op-1', 'op-2'],
+      'a post-backup entry does not come back');
+  });
+
+  it('a backup without a log drops the live log so stale entries cannot resurrect', () => {
+    const opts = makeHarness('legacy-log');
+    const graph = new Graph({ memoryPath: opts.memoryPath, useSQLite: false, noLoad: true });
+    try { graph.runMutationOnce('op-live', () => ({ n: 1 })); } finally { graph.close(); }
+    const logPath = `${opts.journalPath}.log`;
+    assert.ok(fs.existsSync(logPath));
+
+    // A pre-#4661 backup: one self-contained journal file and no log. The base
+    // is spelled the way restore canonicalizes it (macOS /var, Windows 8.3).
+    const legacyDir = path.join(resolveRuntimePaths(opts).backupBaseDir, 'legacy');
+    fs.mkdirSync(legacyDir, { recursive: true });
+    fs.copyFileSync(opts.memoryPath, path.join(legacyDir, 'memory.json'));
+    fs.writeFileSync(path.join(legacyDir, 'memory.mutations.json'), JSON.stringify({
+      operations: { 'op-old': { status: 'completed', result: { n: 0 }, receiptId: null, committedAt: '2026-01-01T00:00:00.000Z' } },
+      receipts: {}, chainTips: {}, receiptsById: {}, seals: {},
+    }));
+    fs.writeFileSync(path.join(legacyDir, 'manifest.json'), JSON.stringify({
+      backupId: 'legacy', schemaVersion: 1, files: ['memory.json', 'memory.mutations.json'],
+    }));
+
+    restoreBackup({ ...opts, backupDir: legacyDir, keepLast: 5 });
+    assert.equal(fs.existsSync(logPath), false, 'the live log would fold over the restored base');
+    assert.deepEqual(Object.keys(readMutationJournal(opts.journalPath).operations), ['op-old']);
+  });
+
+  it('a backup log that would not replay is rejected before live state is replaced', () => {
+    const opts = makeHarness('corrupt-log');
+    const graph = new Graph({ memoryPath: opts.memoryPath, useSQLite: false, noLoad: true });
+    try { graph.runMutationOnce('op-live', () => ({ n: 1 })); } finally { graph.close(); }
+    const logPath = `${opts.journalPath}.log`;
+    const liveLog = fs.readFileSync(logPath);
+
+    const backup = createBackup({ ...opts, backupId: 'jbr-corrupt-log', keepLast: 5 });
+    fs.writeFileSync(path.join(backup.backupDir, 'memory.mutations.json.log'), 'not-json\n');
+
+    assert.throws(
+      () => restoreBackup({ ...opts, backupDir: backup.backupDir, keepLast: 5 }),
+      (error) => error?.code === 'RESTORE_SOURCE_INVALID'
+        && error.validation?.file === 'memory.mutations.json.log',
+    );
+    assert.deepEqual(fs.readFileSync(logPath), liveLog, 'the live log is untouched');
+    assert.deepEqual(Object.keys(readMutationJournal(opts.journalPath).operations), ['op-live']);
+
+    fs.writeFileSync(path.join(backup.backupDir, 'memory.mutations.json.log'), '{"t":"other"}\n');
+    assert.throws(
+      () => restoreBackup({ ...opts, backupDir: backup.backupDir, keepLast: 5 }),
+      (error) => error?.code === 'RESTORE_SOURCE_INVALID'
+        && error.validation?.file === 'memory.mutations.json.log',
+      'a line that is not a commit entry is refused too',
+    );
+
+    fs.rmSync(path.join(backup.backupDir, 'memory.mutations.json'));
+    fs.writeFileSync(path.join(backup.backupDir, 'memory.mutations.json.log'),
+      '{"t":"entry","op":"bad","entry":{"operations":5}}\n');
+    assert.throws(
+      () => restoreBackup({ ...opts, backupDir: backup.backupDir, keepLast: 5 }),
+      (error) => error?.code === 'RESTORE_SOURCE_INVALID'
+        && error.validation?.file === 'memory.mutations.json.log',
+      'a log-only backup is validated with the reader, not just shape-checked',
+    );
+  });
+
+  it('a restore that drops a stale live log reports the removal', () => {
+    const opts = makeHarness('legacy-log-preview');
+    const graph = new Graph({ memoryPath: opts.memoryPath, useSQLite: false, noLoad: true });
+    try { graph.runMutationOnce('op-live', () => ({ n: 1 })); } finally { graph.close(); }
+    const legacyDir = path.join(resolveRuntimePaths(opts).backupBaseDir, 'legacy-preview');
+    fs.mkdirSync(legacyDir, { recursive: true });
+    fs.copyFileSync(opts.memoryPath, path.join(legacyDir, 'memory.json'));
+    fs.writeFileSync(path.join(legacyDir, 'memory.mutations.json'), JSON.stringify({
+      operations: {}, receipts: {}, chainTips: {}, receiptsById: {}, seals: {},
+    }));
+    fs.writeFileSync(path.join(legacyDir, 'manifest.json'), JSON.stringify({
+      backupId: 'legacy-preview', schemaVersion: 1, files: ['memory.json', 'memory.mutations.json'],
+    }));
+
+    const preview = previewRestore({ ...opts, backupDir: legacyDir });
+    const logEntry = preview.scope.files.find(file => file.name === 'memory.mutations.json.log');
+    assert.equal(logEntry.action, 'remove', 'the preview names the removal it will perform');
+    const receipt = restoreBackup({ ...opts, backupDir: legacyDir, keepLast: 5 });
+    assert.deepEqual(receipt.receipt.removed, ['memory.mutations.json.log']);
+    assert.ok(!receipt.receipt.skipped.includes('memory.mutations.json.log'), 'a removal is not also a skip');
   });
 
   it('backup → restore round trip keeps the receipt chain valid and replay idempotent (JSON mode)', () => {
@@ -281,4 +388,95 @@ describe('JSON mutation journal backup/restore', () => {
     assert.equal(rows.length, 1);
     assert.deepEqual(validateReceiptChain(chainFromRows(rows)), { valid: true, brokenAt: null, reason: null });
   });
+});
+
+it('a journal that changes while it is copied is copied again, not mixed', t => {
+  const opts = makeHarness('journal-race');
+  const graph = new Graph({ memoryPath: opts.memoryPath, useSQLite: false, noLoad: true });
+  try { graph.runMutationOnce('op-live', () => ({ n: 1 })); } finally { graph.close(); }
+  const logPath = resolveRuntimePaths(opts).journalLogPath;
+  const realCopy = fs.copyFileSync;
+  let bumped = false;
+  t.mock.method(fs, 'copyFileSync', function (source, destination, ...rest) {
+    const result = realCopy.call(this, source, destination, ...rest);
+    if (!bumped && path.basename(source) === 'memory.mutations.json') {
+      bumped = true;
+      fs.appendFileSync(logPath, '{"t":"entry","op":"op-late","entry":{"operations":{"op-late":{"status":"completed"}}}}\n');
+    }
+    return result;
+  });
+
+  const backup = createBackup({ ...opts, backupId: 'jbr-race', keepLast: 5 });
+  assert.equal(bumped, true, 'the journal changed between the two copies');
+  const copied = readMutationJournal(path.join(backup.backupDir, 'memory.mutations.json'));
+  assert.deepEqual(Object.keys(copied.operations).sort(), ['op-late', 'op-live'],
+    'the backup holds one revision of the pair, with the late entry included');
+});
+
+it('a journal that never settles fails the backup instead of copying a mix', t => {
+  const opts = makeHarness('journal-race-exhausted');
+  const graph = new Graph({ memoryPath: opts.memoryPath, useSQLite: false, noLoad: true });
+  try { graph.runMutationOnce('op-live', () => ({ n: 1 })); } finally { graph.close(); }
+  const logPath = resolveRuntimePaths(opts).journalLogPath;
+  const realCopy = fs.copyFileSync;
+  t.mock.method(fs, 'copyFileSync', function (source, destination, ...rest) {
+    const result = realCopy.call(this, source, destination, ...rest);
+    if (path.basename(source) === 'memory.mutations.json') fs.appendFileSync(logPath, '{"t":"entry","op":"op-live","entry":{"operations":{}}}\n');
+    return result;
+  });
+  assert.throws(
+    () => createBackup({ ...opts, backupId: 'jbr-race-exhausted', keepLast: 5 }),
+    /mutation journal changed while it was copied/u,
+  );
+  assert.equal(fs.existsSync(path.join(resolveRuntimePaths(opts).backupBaseDir, 'jbr-race-exhausted')), false,
+    'no half-copied backup is published');
+});
+
+it('a log-only backup replaces the live journal instead of folding into it', () => {
+  const opts = makeHarness('log-only-restore');
+  const graph = new Graph({ memoryPath: opts.memoryPath, useSQLite: false, noLoad: true });
+  try { graph.runMutationOnce('op-live', () => ({ n: 1 })); } finally { graph.close(); }
+  compactMutationJournal(opts.journalPath);
+  assert.ok(readMutationJournal(opts.journalPath).operations['op-live'], 'the live operation is in the base');
+  const logOnlyDir = path.join(resolveRuntimePaths(opts).backupBaseDir, 'log-only');
+  fs.mkdirSync(logOnlyDir, { recursive: true });
+  fs.writeFileSync(path.join(logOnlyDir, 'memory.mutations.json.log'),
+    '{"t":"entry","op":"op-saved","entry":{"operations":{"op-saved":{"status":"completed"}}}}\n');
+  fs.writeFileSync(path.join(logOnlyDir, 'manifest.json'), JSON.stringify({
+    backupId: 'log-only', schemaVersion: 1, files: ['memory.mutations.json.log'],
+  }));
+
+  const preview = previewRestore({ ...opts, backupDir: logOnlyDir });
+  const baseEntry = preview.scope.files.find(file => file.name === 'memory.mutations.json');
+  assert.equal(baseEntry.action, 'replace', 'the preview names the base it will replace');
+  assert.equal(baseEntry.conflict, true, 'and the conflict that replacement carries');
+
+  restoreBackup({ ...opts, backupDir: logOnlyDir, keepLast: 5 });
+
+  const journal = readMutationJournal(opts.journalPath);
+  assert.deepEqual(Object.keys(journal.operations), ['op-saved'],
+    'the live operation does not survive a log-only restore');
+});
+
+it('a backup with no journal file leaves the live journal alone', () => {
+  const opts = makeHarness('no-journal-backup');
+  const graph = new Graph({ memoryPath: opts.memoryPath, useSQLite: false, noLoad: true });
+  try {
+    graph.runMutationOnce('op-compacted', () => ({ n: 1 }));
+    graph.runMutationOnce('op-appended', () => ({ n: 2 }));
+  } finally { graph.close(); }
+  const backup = createBackup({ ...opts, backupId: 'jbr-no-journal', keepLast: 5 });
+  fs.rmSync(path.join(backup.backupDir, 'memory.mutations.json'), { force: true });
+  fs.rmSync(path.join(backup.backupDir, 'memory.mutations.json.log'), { force: true });
+  const manifestPath = path.join(backup.backupDir, 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  manifest.files = manifest.files.filter(name => !name.startsWith('memory.mutations.json'));
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+  const before = fs.readFileSync(opts.journalPath, 'utf8');
+
+  restoreBackup({ ...opts, backupDir: backup.backupDir, keepLast: 5 });
+
+  assert.equal(fs.readFileSync(opts.journalPath, 'utf8'), before, 'the live base is untouched');
+  assert.ok(fs.existsSync(`${opts.journalPath}.log`), 'the live log is not dropped for a backup that never had one');
+  assert.deepEqual(Object.keys(readMutationJournal(opts.journalPath).operations).sort(), ['op-appended', 'op-compacted']);
 });

@@ -1141,6 +1141,7 @@
     "lib/mutation-admission.js",
     "lib/mutation-journal.js",
     "lib/mutation-journal-lock.js",
+    "lib/mutation-journal-log.js",
     "lib/path-safety.js",
     "lib/predicate-parser.js",
     "lib/pre-ingest.js",
