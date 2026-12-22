@@ -62,19 +62,20 @@ test('a duplicated admission is stored once and expanded on read', () => {
     const result = envelope(admissionFixture('one'));
     graph.runMutationOnce('op-dup', () => JSON.parse(JSON.stringify(result)));
 
-    const stored = logRecord(graph.jsonJournalPath()).entry.operations['op-dup'].result;
-    assert.equal(stored.$journalSharedAdmission, true, 'the record carries the shared-admission marker');
+    const record = logRecord(graph.jsonJournalPath()).entry.operations['op-dup'];
+    const stored = record.result;
+    assert.equal(record.$journalSharedAdmission, true, 'the record carries the shared-admission marker');
     assert.equal(Object.hasOwn(stored.meta, 'admission'), false, 'the second copy is not stored');
 
     const naive = { ...stored, meta: { ...stored.meta, admission: stored.data.admission } };
-    delete naive.$journalSharedAdmission;
     const storedBytes = Buffer.byteLength(JSON.stringify(stored));
     const naiveBytes = Buffer.byteLength(JSON.stringify(naive));
     assert.ok(storedBytes < naiveBytes - 800,
       `stored ${storedBytes} bytes vs ${naiveBytes} for the duplicated form`);
 
-    const read = readMutationJournal(graph.jsonJournalPath()).operations['op-dup'].result;
-    assert.equal(read.$journalSharedAdmission, undefined, 'the marker does not leak to readers');
+    const readRecord = readMutationJournal(graph.jsonJournalPath()).operations['op-dup'];
+    const read = readRecord.result;
+    assert.equal(readRecord.$journalSharedAdmission, undefined, 'the marker does not leak to readers');
     assert.deepEqual(read.meta.admission, read.data.admission);
     assert.deepEqual(read.meta.admission, result.data.admission);
   } finally {
@@ -113,7 +114,7 @@ test('compacting the journal into its base keeps the record small and readable',
     compactMutationJournal(journalPath);
 
     const base = JSON.parse(fs.readFileSync(journalPath, 'utf8'));
-    assert.equal(base.operations['op-base'].result.$journalSharedAdmission, true);
+    assert.equal(base.operations['op-base'].$journalSharedAdmission, true);
     assert.equal(Object.hasOwn(base.operations['op-base'].result.meta, 'admission'), false);
     assert.deepEqual(readMutationJournal(journalPath).operations['op-base'].result, result);
   } finally {
@@ -128,10 +129,26 @@ test('admissions that are not identical are both stored', () => {
     const metaAdmission = admissionFixture('meta');
     graph.runMutationOnce('op-different', () => envelope(dataAdmission, metaAdmission));
 
-    const stored = logRecord(graph.jsonJournalPath()).entry.operations['op-different'].result;
-    assert.equal(stored.$journalSharedAdmission, undefined);
+    const record = logRecord(graph.jsonJournalPath()).entry.operations['op-different'];
+    const stored = record.result;
+    assert.equal(record.$journalSharedAdmission, undefined);
     assert.deepEqual(stored.meta.admission, metaAdmission);
     assert.deepEqual(stored.data.admission, dataAdmission);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a caller field named like the marker never rewrites a differing admission', () => {
+  const { graph, root } = tempGraph();
+  try {
+    const allow = { ...admissionFixture('allow'), outcome: 'allow' };
+    const review = admissionFixture('review');
+    for (const [id, meta] of [['op-differs', review], ['op-same', allow]]) {
+      const result = { ...envelope(allow, meta), $journalSharedAdmission: true };
+      graph.runMutationOnce(id, () => JSON.parse(JSON.stringify(result)));
+      assert.deepEqual(readMutationJournal(graph.jsonJournalPath()).operations[id].result, result);
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
