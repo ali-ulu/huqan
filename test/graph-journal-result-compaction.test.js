@@ -154,6 +154,32 @@ test('a caller field named like the marker never rewrites a differing admission'
   }
 });
 
+test('a marked record that cannot be restored fails closed in the base and in the log', () => {
+  const broken = [
+    { data: { admission: null }, meta: {} },
+    { data: { admission: { outcome: 'allow' } }, meta: { admission: { outcome: 'review' } } },
+    null,
+  ];
+  for (const result of broken) {
+    const operations = { 'op-broken': { status: 'completed', receiptId: null, result, $journalSharedAdmission: true } };
+    for (const [suffix, text] of [
+      ['', JSON.stringify({ operations })],
+      ['.log', `${JSON.stringify({ t: 'entry', op: 'op-broken', entry: { operations } })}\n`],
+    ]) {
+      const { graph, root } = tempGraph();
+      try {
+        const journalPath = graph.jsonJournalPath();
+        fs.writeFileSync(`${journalPath}${suffix}`, text);
+        assert.throws(() => readMutationJournal(journalPath), {
+          code: 'MUTATION_JOURNAL_CORRUPT', message: /unrestorable shared admission/,
+        });
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    }
+  }
+});
+
 test('a result without a duplicate is stored unchanged', () => {
   const { graph, root } = tempGraph();
   try {
