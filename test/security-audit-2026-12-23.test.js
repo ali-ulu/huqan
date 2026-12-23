@@ -11,6 +11,10 @@ const { evaluateExternalAction } = require('../lib/external-action-guard');
 const { normalizeExternalActionEnvelope } = require('../lib/external-action-envelope');
 const { ACTION_CATEGORIES } = require('../lib/action-risk-classifier');
 const { resolveApprovalAuthorityMode } = require('../lib/authority/authority-mode');
+const { SignedXml } = require('xml-crypto');
+const { C14N_EXC, SHA256_DIGEST, RSA_SHA256 } = require('../lib/saml/signature');
+const { validateResponse } = require('../lib/saml/assertion');
+const { buildResponse, generateKeyPair, IDP_ENTITY_ID, SP_ENTITY_ID, ACS_URL } = require('./helpers/saml-fixtures');
 
 const workspaceRoot = path.resolve(__dirname, '..');
 
@@ -57,6 +61,58 @@ test('GATE-3: quoted and path-qualified deploy verbs stay blocked', () => {
     const result = evaluateExternalAction(invocation({ args: { command } }), { allowedCommands: [], requireIdentityCard: false });
     assert.equal(result.decision, 'block', command);
   }
+});
+
+// GATE-3: quoted arguments that mention a verb are data, not a deploy.
+test('GATE-3: benign quoted searches stay READ_ONLY', () => {
+  for (const command of ["rg 'git push' README.md", "rg 'chmod' README.md"]) {
+    const envelope = normalizeExternalActionEnvelope(envelopePayload('Bash', 'shell', command), {});
+    assert.equal(envelope.riskCategory, ACTION_CATEGORIES.READ_ONLY, command);
+  }
+});
+
+function signReference(xml, privateKey, xpath, uri, location) {
+  const signer = new SignedXml({ canonicalizationAlgorithm: C14N_EXC, signatureAlgorithm: RSA_SHA256 });
+  signer.privateKey = privateKey;
+  signer.addReference({
+    xpath,
+    transforms: ['http://www.w3.org/2000/09/xmldsig#enveloped-signature', C14N_EXC],
+    digestAlgorithm: SHA256_DIGEST,
+    uri,
+  });
+  signer.computeSignature(xml, location ? { location } : undefined);
+  return signer.getSignedXml();
+}
+
+function assertionSignedResponse({ entityEncodedUri = false } = {}) {
+  const { publicKey, privateKey } = generateKeyPair();
+  const xml = buildResponse({ assertionId: 'A-1' });
+  const assertionXml = xml.match(/<saml:Assertion[\s\S]*?<\/saml:Assertion>/)[0];
+  let signedAssertion = signReference(assertionXml, privateKey, "//*[@ID='A-1']", '#A-1', { reference: "//*[local-name(.)='Issuer']", action: 'after' });
+  if (entityEncodedUri) signedAssertion = signedAssertion.replace('URI="#A-1"', 'URI="&#35;A-1"');
+  return { signedResponse: xml.replace(assertionXml, signedAssertion), certPem: publicKey };
+}
+
+function validationOptions(certPem) {
+  return { expectedIssuer: IDP_ENTITY_ID, spEntityId: SP_ENTITY_ID, acsUrl: ACS_URL, trustedCertificates: [certPem] };
+}
+
+// SAML-1: an assertion-signed response is accepted, including an entity-encoded URI.
+test('SAML-1: assertion-signed responses pass and entity-encoded references are parsed', () => {
+  const plain = assertionSignedResponse();
+  assert.equal(validateResponse(plain.signedResponse, validationOptions(plain.certPem)).ok, true);
+  const encoded = assertionSignedResponse({ entityEncodedUri: true });
+  assert.equal(validateResponse(encoded.signedResponse, validationOptions(encoded.certPem)).ok, true);
+});
+
+// SAML-1: a trusted signature that references another element must not authorize the read assertion.
+test('SAML-1: a signature over another element is refused with signature_reference_mismatch', () => {
+  const { publicKey, privateKey } = generateKeyPair();
+  const xml = buildResponse().replace('<saml:AuthnStatement ', '<saml:AuthnStatement ID="Other-1" ');
+  const signed = signReference(xml, privateKey, "//*[@ID='Other-1']", '#Other-1', { reference: '/*', action: 'append' });
+  const result = validateResponse(signed, validationOptions(publicKey));
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'signature_reference_mismatch');
 });
 
 // AUTH-1: an env-override pin may never satisfy APPROVAL_AUTHORITY=required.
