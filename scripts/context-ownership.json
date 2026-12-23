@@ -4195,6 +4195,10 @@
     "lib/experience/coder-execution-attestation.js": {
       "context": "Trust",
       "evidence": "#4632 re-verifies the Authority-signed acceptance attestation at execution and binds it to the test command, allowlist, failure source hash, workspace, approval id and action hash before a write"
+    },
+    "lib/mutation-journal-result-compaction.js": {
+      "context": "Knowledge",
+      "evidence": "ownership-map-2446.md#R-PROV-K"
     }
   },
   "platform": {

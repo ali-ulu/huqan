@@ -2445,22 +2445,22 @@
       ],
       "sites": [
         {
-          "line": 56,
+          "line": 57,
           "capability": "fs_write",
           "call": "fileSystem.openSync"
         },
         {
-          "line": 61,
+          "line": 62,
           "capability": "fs_write",
           "call": "fileSystem.openSync"
         },
         {
-          "line": 112,
+          "line": 114,
           "capability": "fs_write",
           "call": "fileSystem.unlinkSync"
         },
         {
-          "line": 129,
+          "line": 131,
           "capability": "fs_write",
           "call": "fileSystem.unlinkSync"
         }
