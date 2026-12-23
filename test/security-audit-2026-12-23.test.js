@@ -1,12 +1,15 @@
 'use strict';
 
-// Regression tests for the 2026-12-23 security audit (high-severity fixes).
+// Regression tests for the 2026-12-23 security audit fixes that survived the
+// repository's own contract tests (GATE-2 and kind-forcing were reverted: the
+// allowlist and non-shell-kind grading are documented, intentional boundaries).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
 const { evaluateExternalAction } = require('../lib/external-action-guard');
-const { inferExternalActionKind, EXTERNAL_ACTION_KINDS } = require('../lib/external-action-envelope');
+const { normalizeExternalActionEnvelope } = require('../lib/external-action-envelope');
+const { ACTION_CATEGORIES } = require('../lib/action-risk-classifier');
 const { resolveApprovalAuthorityMode } = require('../lib/authority/authority-mode');
 
 const workspaceRoot = path.resolve(__dirname, '..');
@@ -24,34 +27,28 @@ function invocation(overrides = {}) {
   };
 }
 
-// GATE-1: a payload that carries an executable command is a shell action even
-// when the caller declared a different kind, so AB8 and the shell rules run.
-test('GATE-1: a command in args forces the shell kind', () => {
-  assert.equal(
-    inferExternalActionKind('read_file', { command: 'dd if=/dev/zero of=/dev/sda' }, 'file_read'),
-    EXTERNAL_ACTION_KINDS.SHELL,
-  );
-  assert.equal(
-    inferExternalActionKind('read_file', { command: 'mkfs.ext4 /dev/sda1' }, 'file_read'),
-    EXTERNAL_ACTION_KINDS.SHELL,
-  );
-  // No command: the declared kind is still honoured.
-  assert.equal(inferExternalActionKind('read_file', {}, 'file_read'), EXTERNAL_ACTION_KINDS.FILE_READ);
-});
+function envelopePayload(toolName, kind, command) {
+  return {
+    invocationId: `audit-${kind}-${command}`,
+    agentName: 'audit-agent',
+    sessionId: 'audit-session',
+    toolName,
+    kind,
+    args: { command },
+    cwd: workspaceRoot,
+    workspaceRoot,
+  };
+}
 
-// GATE-2: a bare code-capable allowlist entry never promotes code execution.
-test('GATE-2: bare interpreter allowlist entries do not promote code execution', () => {
-  const bare = evaluateExternalAction(
-    invocation({ args: { command: 'node -e "require(\'child_process\').execSync(\'id\')"' } }),
-    { allowedCommands: ['node'], requireIdentityCard: false },
-  );
-  assert.notEqual(bare.decision, 'allow');
-  // A concrete program entry is still promotable (the prefix pins the target).
-  const concrete = evaluateExternalAction(
-    invocation({ args: { command: 'npx oxlint' } }),
-    { allowedCommands: ['npx oxlint'], requireIdentityCard: false },
-  );
-  assert.equal(concrete.decision, 'allow');
+// GATE-1: a destructive command carried under a non-shell kind is graded by its
+// shape, so it can never fall through to READ_ONLY (the one rule that ALLOWs).
+// The kind itself is kept (issue-4099 contract); only the risk category moves.
+test('GATE-1: destructive command under a non-shell kind is graded by shape, never READ_ONLY', () => {
+  for (const command of ['dd if=/dev/zero of=/dev/sda', 'mkfs.ext4 /dev/sda1', 'shred -u /etc/passwd']) {
+    const envelope = normalizeExternalActionEnvelope(envelopePayload('read', 'file_read', command), {});
+    assert.equal(envelope.kind, 'file_read', command);
+    assert.equal(envelope.riskCategory, ACTION_CATEGORIES.FILESYSTEM_WRITE, command);
+  }
 });
 
 // GATE-3: a quoted or path-qualified deploy verb keeps its block.
