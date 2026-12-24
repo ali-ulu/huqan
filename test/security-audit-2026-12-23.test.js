@@ -62,6 +62,7 @@ test('GATE-3: quoted and path-qualified deploy verbs stay blocked', () => {
     '/usr/bin/git push --force origin main', '"git" push --force origin main', './terraform apply',
     'git "push" --force origin main', "git 'push' --force origin main", 'git pu"sh" --force origin main',
     'env "git" push --force origin main', 'env "/usr/bin/git" "push" --force origin main', 'env /usr/bin/git push',
+    'FOO=1 /usr/bin/env -i "git" push', 'true; "git" "push"', 'sudo "terraform" "apply"',
   ]) {
     const result = evaluateExternalAction(invocation({ args: { command } }), { allowedCommands: [], requireIdentityCard: false });
     assert.equal(result.decision, 'block', command);
@@ -70,7 +71,10 @@ test('GATE-3: quoted and path-qualified deploy verbs stay blocked', () => {
 
 // GATE-3: quoted arguments that mention a verb are data, not a deploy.
 test('GATE-3: benign quoted searches stay READ_ONLY', () => {
-  for (const command of ["rg 'git push' README.md", "rg 'chmod' README.md", 'rg "a" "git push" "b"', 'git log --grep "push"']) {
+  for (const command of [
+    "rg 'git push' README.md", "rg 'chmod' README.md", 'rg "a" "git push" "b"', 'git log --grep "push"',
+    "rg '/usr/bin/git push --force' README.md", 'echo "git" "push"', 'git log --grep "chmod"',
+  ]) {
     const envelope = normalizeExternalActionEnvelope(envelopePayload('Bash', 'shell', command), {});
     assert.equal(envelope.riskCategory, ACTION_CATEGORIES.READ_ONLY, command);
   }
@@ -137,6 +141,26 @@ test('SAML-1: a non-fragment reference URI is refused', () => {
   const result = validateResponse(signed, validationOptions(publicKey));
   assert.equal(result.ok, false);
   assert.equal(result.code, 'signature_reference_unsupported');
+});
+
+// SAML-1: the claims parser trims attribute values and xml-crypto does not, so a padded ID on an
+// unsigned outer element must not pass for the signed element nested inside it.
+test('SAML-1: a whitespace-padded outer ID does not borrow a nested signature', () => {
+  const { signedResponse, certPem } = assertionSignedResponse();
+  const signedAssertion = signedResponse.match(/<saml:Assertion[\s\S]*<\/saml:Assertion>/)[0];
+  const { publicKey, privateKey } = generateKeyPair();
+  const signedInner = signReference(buildResponse(), privateKey, "//*[@ID='R-1']", '#R-1', { reference: '/*', action: 'append' });
+  for (const pad of [id => ` ${id} `, id => `${id}\n`, id => `\t${id}`]) {
+    const outerAssertion = buildResponse({ assertionId: pad('A-1'), nameId: 'mallory' })
+      .replace('</saml:Assertion>', `<saml:Advice>${signedAssertion}</saml:Advice></saml:Assertion>`);
+    const outerResponse = buildResponse({ id: pad('R-1'), assertionId: 'A-2', nameId: 'mallory' })
+      .replace('</samlp:Response>', `<samlp:Extensions>${signedInner}</samlp:Extensions></samlp:Response>`);
+    for (const [xml, cert] of [[outerAssertion, certPem], [outerResponse, publicKey]]) {
+      const result = validateResponse(xml, validationOptions(cert));
+      assert.equal(result.ok, false);
+      assert.equal(result.code, 'signature_reference_mismatch');
+    }
+  }
 });
 
 // AUTH-1: an env-override pin may never satisfy APPROVAL_AUTHORITY=required.
