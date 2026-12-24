@@ -87,18 +87,22 @@ test('chat completions pass through verbatim and forward auth', async () => {
   assert.equal(seen.options.headers.Authorization, 'Bearer server-key');
 });
 
-test('client auth is forwarded when no server key is configured', async () => {
+test('client auth is never forwarded upstream and answers 401 when no server key is configured', async () => {
   const { seen, fetchImpl } = stubUpstream();
   const noKey = { ...CONFIG, apiKey: '' };
-  const { handleLlmProxy } = createLlmProxyHandler({ graph: NULL_GRAPH, writeJson: stubWriteJson({}), fetchImpl, config: noKey });
   const captured = {};
+  const writeJson = stubWriteJson(captured);
+  const { handleLlmProxy } = createLlmProxyHandler({ graph: NULL_GRAPH, writeJson, fetchImpl, config: noKey });
   await handleLlmProxy(
     stubReq({ body: '{}', headers: { authorization: 'Bearer client-key' } }),
     stubRes(captured),
     { pathname: '/v1/chat/completions' },
   );
-  assert.equal(seen.options.headers.Authorization, 'Bearer client-key');
-  assert.equal(captured.status, 200);
+  // The caller's Authorization is a HUQAN credential, not an upstream key; it
+  // must never reach the upstream. With no configured upstream key the proxy
+  // refuses the request instead (#audit LLM-1).
+  assert.notEqual(seen.options && seen.options.headers && seen.options.headers.Authorization, 'Bearer client-key');
+  assert.equal(captured.status, 401);
 });
 
 test('missing key answers 401 without contacting upstream', async () => {
@@ -113,6 +117,8 @@ test('missing key answers 401 without contacting upstream', async () => {
   await h2(stubReq({ body: '{}' }), stubRes({}), { pathname: '/v1/chat/completions' });
   assert.equal(called, false);
   assert.equal(captured.status, 401);
+  assert.match(captured.body, /HUQAN_LLM_PROXY_API_KEY/);
+  assert.doesNotMatch(captured.body, /send Authorization/i);
   assert.ok(handleLlmProxy);
 });
 
