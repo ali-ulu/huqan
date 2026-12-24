@@ -117,7 +117,7 @@ test('missing key answers 401 without contacting upstream', async () => {
   await h2(stubReq({ body: '{}' }), stubRes({}), { pathname: '/v1/chat/completions' });
   assert.equal(called, false);
   assert.equal(captured.status, 401);
-  assert.match(captured.body, /LLM_PROXY_API_KEY/);
+  assert.match(captured.body, /HUQAN_LLM_PROXY_API_KEY/);
   assert.doesNotMatch(captured.body, /send Authorization/i);
   assert.ok(handleLlmProxy);
 });

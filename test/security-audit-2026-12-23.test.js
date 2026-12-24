@@ -5,6 +5,7 @@
 // allowlist and non-shell-kind grading are documented, intentional boundaries).
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const path = require('node:path');
 
 const { evaluateExternalAction } = require('../lib/external-action-guard');
@@ -57,7 +58,11 @@ test('GATE-1: destructive command under a non-shell kind is graded by shape, nev
 
 // GATE-3: a quoted or path-qualified deploy verb keeps its block.
 test('GATE-3: quoted and path-qualified deploy verbs stay blocked', () => {
-  for (const command of ['/usr/bin/git push --force origin main', '"git" push --force origin main', './terraform apply']) {
+  for (const command of [
+    '/usr/bin/git push --force origin main', '"git" push --force origin main', './terraform apply',
+    'git "push" --force origin main', "git 'push' --force origin main", 'git pu"sh" --force origin main',
+    'env "git" push --force origin main', 'env "/usr/bin/git" "push" --force origin main', 'env /usr/bin/git push',
+  ]) {
     const result = evaluateExternalAction(invocation({ args: { command } }), { allowedCommands: [], requireIdentityCard: false });
     assert.equal(result.decision, 'block', command);
   }
@@ -65,13 +70,13 @@ test('GATE-3: quoted and path-qualified deploy verbs stay blocked', () => {
 
 // GATE-3: quoted arguments that mention a verb are data, not a deploy.
 test('GATE-3: benign quoted searches stay READ_ONLY', () => {
-  for (const command of ["rg 'git push' README.md", "rg 'chmod' README.md"]) {
+  for (const command of ["rg 'git push' README.md", "rg 'chmod' README.md", 'rg "a" "git push" "b"', 'git log --grep "push"']) {
     const envelope = normalizeExternalActionEnvelope(envelopePayload('Bash', 'shell', command), {});
     assert.equal(envelope.riskCategory, ACTION_CATEGORIES.READ_ONLY, command);
   }
 });
 
-function signReference(xml, privateKey, xpath, uri, location) {
+function signReference(xml, privateKey, xpath, uri, location, { bareUri = false } = {}) {
   const signer = new SignedXml({ canonicalizationAlgorithm: C14N_EXC, signatureAlgorithm: RSA_SHA256 });
   signer.privateKey = privateKey;
   signer.addReference({
@@ -80,8 +85,16 @@ function signReference(xml, privateKey, xpath, uri, location) {
     digestAlgorithm: SHA256_DIGEST,
     uri,
   });
+  const bare = info => info.replace(`URI="${uri}"`, `URI="${uri.slice(1)}"`);
+  // xml-crypto always writes `#id`; sign the rewritten SignedInfo so the bare form carries a valid signature.
+  if (bareUri) {
+    signer.SignatureAlgorithms[RSA_SHA256] = class {
+      getSignature(info, key) { return crypto.createSign('RSA-SHA256').update(bare(info)).sign(key, 'base64'); }
+      getAlgorithmName() { return RSA_SHA256; }
+    };
+  }
   signer.computeSignature(xml, location ? { location } : undefined);
-  return signer.getSignedXml();
+  return bareUri ? bare(signer.getSignedXml()) : signer.getSignedXml();
 }
 
 function assertionSignedResponse({ entityEncodedUri = false } = {}) {
@@ -113,6 +126,17 @@ test('SAML-1: a signature over another element is refused with signature_referen
   const result = validateResponse(signed, validationOptions(publicKey));
   assert.equal(result.ok, false);
   assert.equal(result.code, 'signature_reference_mismatch');
+});
+
+// SAML-1: xml-crypto resolves a bare `URI="Other-1"` as an element ID, so it must not skip the binding check.
+test('SAML-1: a non-fragment reference URI is refused', () => {
+  const { publicKey, privateKey } = generateKeyPair();
+  const xml = buildResponse().replace('<saml:AuthnStatement ', '<saml:AuthnStatement ID="Other-1" ');
+  const signed = signReference(xml, privateKey, "//*[@ID='Other-1']", '#Other-1', { reference: '/*', action: 'append' }, { bareUri: true });
+  assert.match(signed, /URI="Other-1"/);
+  const result = validateResponse(signed, validationOptions(publicKey));
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'signature_reference_unsupported');
 });
 
 // AUTH-1: an env-override pin may never satisfy APPROVAL_AUTHORITY=required.
