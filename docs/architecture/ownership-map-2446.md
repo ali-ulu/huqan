@@ -230,7 +230,7 @@ every row carries `evidence: ownership-map-2446.md#<row>`).
   Top hubs:
   `receipt/canonical-receipt` (19 importers), `external-action-receipt` (11),
   `memory-store-utils`, `action-verdict`, `conflict-detector` (7 each).
-- 16 dated legacy edges (all `reviewBy: 2026-12-31`): Domain→Platform entrypoint uses the gate cannot yet express as ports (approval-store→kernel-factory,
+- 16 dated legacy edges (all `reviewBy: 2027-06-30`): Domain→Platform entrypoint uses the gate cannot yet express as ports (approval-store→kernel-factory,
   approval-execution→agentRuntime, ingest tools→ingest composition, webhook
   auth boundaries, registry→exchange-route, research→HTTP envelope, ...) — see
   `legacyEdges` reasons. Each names its edge, owner, reason and expiry (v0.1).

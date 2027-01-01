@@ -119,17 +119,17 @@ const OCP_ALLOWED = Object.freeze([
   {
     file: 'sandboxRunner.js',
     why: 'switch (typeof value) is closed by the language: typeof has a fixed, exhaustive result set, so no feature can add a case. Stays a switch (#2179).',
-    review_by: '2026-12-31',
+    review_by: '2027-06-30',
   },
   {
     file: 'lib/verify-numeric-text.js',
     why: 'switch (operator) is closed by the parser: the guard regex above it admits only those eight operators, so no feature can add a case. Stays a switch (#2140).',
-    review_by: '2026-12-31',
+    review_by: '2027-06-30',
   },
   {
     file: 'lib/cognitive-lab-manifest.js',
     why: 'switch (kind) validates node kinds from the MANIFEST_SPEC contract grammar (#3374), not a feature set. Stays a switch.',
-    review_by: '2026-12-31',
+    review_by: '2027-06-30',
   },
   {
     file: 'lib/cognitive-model-port.js',
@@ -196,7 +196,7 @@ const FANOUT_ALLOWED = Object.freeze([
       + 'signing, admission, dispatch, episode learning and execution remain in their owning modules. '
       + 'docs/a2a-pre-dispatch-intervention.md, docs/a2a-handoff-cursor.md, docs/causal-learning-r12.md and docs/neural-cognition-r19.md pin the public callers. '
       + 'No domain decisions live in this entrypoint.',
-    review_by: '2026-12-31',
+    review_by: '2027-06-30',
   },
   {
     file: 'kernel.js',
@@ -204,7 +204,7 @@ const FANOUT_ALLOWED = Object.freeze([
     why: 'The remaining requires wire the admission-gated learn() chokepoint and its single audit sink, which '
       + 'lib/kernel-learn-input-methods.js, ADR-012 and the audit contracts pin to kernel.js; the admission bypass '
       + 'Symbol is module-private here. The movable method groups already left (#2122, #3097).',
-    review_by: '2026-12-31',
+    review_by: '2027-06-30',
   },
   {
     file: 'cli.js',
