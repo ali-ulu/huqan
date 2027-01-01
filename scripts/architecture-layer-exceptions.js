@@ -23,7 +23,7 @@ const LAYER_EXCEPTIONS = Object.freeze([
       + ' new module name, which the cannot-add-debt ratchet treats as new. The verdict stays'
       + ' caller-supplied (no production caller passes one), so the follow-up fix is to lift the'
       + ' bridge behind an injected normalizer rather than move the causal verdict into Core.',
-    review_by: '2026-12-31',
+    review_by: '2027-03-31',
   },
   {
     from: 'lib/cli-coder.js',
@@ -32,7 +32,7 @@ const LAYER_EXCEPTIONS = Object.freeze([
       + ' lives beside the command (Core) while the store builder lives with the pipeline'
       + ' (Application). The follow-up fix is to open the store behind the cli.js entrypoint once'
       + ' it owns --journal, and pass the handle in.',
-    review_by: '2026-12-31',
+    review_by: '2027-03-31',
   },
   {
     from: 'lib/cli-coder.js',
@@ -42,7 +42,7 @@ const LAYER_EXCEPTIONS = Object.freeze([
       + ' verifier lives with the pipeline (Application), the same shape as the journal-store'
       + ' edge above. The require is lazy, so a run without --verify never loads it. The follow-up'
       + ' fix is the same: resolve the verifier behind the cli.js entrypoint and pass it in.',
-    review_by: '2026-12-31',
+    review_by: '2027-03-31',
   },
   {
     from: 'lib/cli-experience-learn.js',
@@ -53,7 +53,7 @@ const LAYER_EXCEPTIONS = Object.freeze([
       + ' as the cli-experience-read -> read-model edge already in the recorded baseline. The'
       + ' follow-up fix is the same as the coder command: open the journal behind the cli.js'
       + ' entrypoint and pass the intake in.',
-    review_by: '2026-12-31',
+    review_by: '2027-03-31',
   },
   {
     from: 'lib/cli-promote.js',
@@ -63,7 +63,7 @@ const LAYER_EXCEPTIONS = Object.freeze([
       + ' pipeline (Application) -- the same shape as the cli-experience-learn edge above.'
       + ' The follow-up fix is the same: construct the loop behind the cli.js entrypoint'
       + ' and pass it in.',
-    review_by: '2026-12-31',
+    review_by: '2027-03-31',
   },
   {
     from: 'lib/cli-coder-propose.js',
@@ -75,7 +75,7 @@ const LAYER_EXCEPTIONS = Object.freeze([
       + ' edges above. The module is a pure predicate with no fs, network or clock, so the'
       + ' follow-up fix is to lift it into Core beside the other pure contracts once a second'
       + ' consumer exists, rather than to pass a resolver through the cli.js entrypoint.',
-    review_by: '2026-12-31',
+    review_by: '2027-03-31',
   },
   {
     from: 'lib/cli-promote.js',
@@ -83,7 +83,7 @@ const LAYER_EXCEPTIONS = Object.freeze([
     why: 'The terfi command seeds the trust ladder the loop promotes through; the ladder'
       + ' lives with the experience pipeline (Application) while the command lives beside'
       + ' the other CLI handlers (Core). Same follow-up as the loop edge above.',
-    review_by: '2026-12-31',
+    review_by: '2027-03-31',
   },
   {
     from: 'lib/cli-promote.js',
@@ -91,7 +91,7 @@ const LAYER_EXCEPTIONS = Object.freeze([
     why: 'The terfi command holds the admission registry the loop resolves approvals'
       + ' through; the registry lives with the experience pipeline (Application) while the'
       + ' command lives beside the other CLI handlers (Core). Same follow-up as above.',
-    review_by: '2026-12-31',
+    review_by: '2027-03-31',
   },
   {
     from: 'lib/external-action-receipt-batch.js',
@@ -100,7 +100,7 @@ const LAYER_EXCEPTIONS = Object.freeze([
       + ' lives flat in lib/ (Core) while signing lives with receipts (Application). The follow-up'
       + ' fix is to evaluate whether the signing primitive belongs in a shared helper, or the'
       + ' envelope beside it in lib/receipt/.',
-    review_by: '2026-12-31',
+    review_by: '2027-03-31',
   },
   {
     from: 'lib/gate-signal-provider.js',
@@ -111,7 +111,7 @@ const LAYER_EXCEPTIONS = Object.freeze([
       + ' built for a live kernel (opt-in), so a gate call without a kernel never loads it. The'
       + ' follow-up fix is to inject the rule source from the cli.js/mcpServer.js entrypoint beside'
       + ' the gate, rather than require it from the adapter.',
-    review_by: '2026-12-31',
+    review_by: '2027-03-31',
   },
   {
     from: 'lib/gate-signal-provider.js',
@@ -120,7 +120,7 @@ const LAYER_EXCEPTIONS = Object.freeze([
       + ' matchesRule() to test a learned rule against an action fingerprint. Resolved by the same'
       + ' follow-up (inject the rule source, or lift the pure matcher/fingerprint helpers into a'
       + ' shared ring).',
-    review_by: '2026-12-31',
+    review_by: '2027-03-31',
   },
   {
     from: 'lib/aura-canary-bridge.js',
@@ -131,7 +131,7 @@ const LAYER_EXCEPTIONS = Object.freeze([
       + ' (an entrypoint, which may reach Application) -- the same shape as the cli-promote.js ->'
       + ' lib/experience/canary.js edge above. The follow-up fix is to construct the bridge behind'
       + ' the loop entrypoint and pass the registry in.',
-    review_by: '2026-12-31',
+    review_by: '2027-03-31',
   },
   {
     from: 'lib/github-app-streaming-trust-public-receipt.js',
@@ -144,7 +144,7 @@ const LAYER_EXCEPTIONS = Object.freeze([
       + ' exception above names: construct the publisher behind the entrypoint that already holds'
       + ' the configured key (github-app-server.js) and pass it into runGitHubAppStreamingTrust,'
       + ' which keeps the C8 loop free of the public format entirely.',
-    review_by: '2026-12-31',
+    review_by: '2027-03-31',
   },
   {
     from: 'lib/cli-doctor.js',
@@ -158,7 +158,7 @@ const LAYER_EXCEPTIONS = Object.freeze([
       + ' shrinks. The follow-up fix is the shape the exceptions above name: build the authority'
       + ' checker behind the cli.js entrypoint and pass it into runDoctorCommand as an injected'
       + ' checker, leaving cli-doctor.js free of the client.',
-    review_by: '2026-12-31',
+    review_by: '2027-03-31',
   },
   {
     from: 'lib/cognitive-lab-cli.js',

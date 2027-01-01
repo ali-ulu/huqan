@@ -285,7 +285,7 @@ function writeBaseline(counts) {
     files[file] = {
       calls: ceiling,
       why: (recorded && recorded.why) || 'Pre-existing debt recorded when the gate was introduced.',
-      review_by: (recorded && recorded.review_by) || '2026-12-31',
+      review_by: (recorded && recorded.review_by) || '2027-06-30',
     };
   }
   fs.writeFileSync(

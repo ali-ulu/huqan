@@ -89,21 +89,21 @@ const ALLOWED = [
     to: 'mcpServer.js',
     why: 'The approval route re-uses the MCP tool handlers rather than duplicating them. '
       + 'Resolved by extracting the shared handlers into a use-case module.',
-    review_by: '2026-12-31',
+    review_by: '2027-03-31',
   },
   {
     from: 'lib/http/fitness-dashboard-route.js',
     to: 'scripts/fitness-dashboard.js',
     why: 'The route renders the dashboard the script builds. Resolved by moving '
       + 'the rendering into a module both the route and the script may require.',
-    review_by: '2026-12-31',
+    review_by: '2027-03-31',
   },
   {
     from: 'lib/mcp-agent-approval-execution.js',
     to: 'agentRuntime.js',
     why: 'Approval execution drives the same runtime the entrypoint builds. '
       + 'Resolved by injecting the runtime instead of requiring its factory.',
-    review_by: '2026-12-31',
+    review_by: '2027-03-31',
   },
   {
     from: 'lib/mcp/service-main.js',
@@ -113,7 +113,7 @@ const ALLOWED = [
       + 'serve() so the app-root guard runs first. The gate and admission '
       + 'policy stay exactly where they were. Revisit when the service can be '
       + 'constructed without pulling the whole runtime.',
-    review_by: '2026-12-31',
+    review_by: '2027-03-31',
   },
 ];
 

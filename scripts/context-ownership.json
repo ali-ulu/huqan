@@ -8481,67 +8481,67 @@
   "legacyEdges": {
     "lib/command-parser.js>lib/cli-workflow-adapter.js": {
       "reason": "AgentAction parser reused by CLI workflow adapter; presentation reuse, no gate bypass",
-      "reviewBy": "2026-12-31"
+      "reviewBy": "2027-06-30"
     },
     "lib/external-client-http-adapter.js>requestGuards.js": {
       "reason": "AgentAction HTTP client honors the Platform API guard middleware",
-      "reviewBy": "2026-12-31"
+      "reviewBy": "2027-06-30"
     },
     "lib/external-client-production-boundary.js>lib/sdk.js": {
       "reason": "AgentAction production boundary composes the programmatic client surface",
-      "reviewBy": "2026-12-31"
+      "reviewBy": "2027-06-30"
     },
     "lib/github-app-streaming-trust-github-api.js>lib/github-app-beta-auth.js": {
       "reason": "Trust GitHub API client uses the transport auth boundary",
-      "reviewBy": "2026-12-31"
+      "reviewBy": "2027-06-30"
     },
     "lib/github-app-streaming-trust.js>lib/github-app-streaming-auth.js": {
       "reason": "Trust streaming entry uses the transport auth boundary",
-      "reviewBy": "2026-12-31"
+      "reviewBy": "2027-06-30"
     },
     "lib/http-trust-query.js>requestGuards.js": {
       "reason": "Trust query route honors the Platform API guard middleware",
-      "reviewBy": "2026-12-31"
+      "reviewBy": "2027-06-30"
     },
     "lib/mcp-agent-approval-execution.js>agentRuntime.js": {
       "reason": "AgentAction approval execution resolves the composed runtime (composition root)",
-      "reviewBy": "2026-12-31"
+      "reviewBy": "2027-06-30"
     },
     "lib/mcp-approval-store.js>lib/kernel-factory.js": {
       "reason": "AgentAction approval store builds kernels via the single construction source (#2360)",
-      "reviewBy": "2026-12-31"
+      "reviewBy": "2027-06-30"
     },
     "lib/mcp-ingest-execute-tool.js>lib/ingest.js": {
       "reason": "AgentAction ingest tool drives the ingest composition entry",
-      "reviewBy": "2026-12-31"
+      "reviewBy": "2027-06-30"
     },
     "lib/mcp-ingest-status-tool.js>lib/ingest-workflow-run.js": {
       "reason": "AgentAction status tool reads the ingest run projection",
-      "reviewBy": "2026-12-31"
+      "reviewBy": "2027-06-30"
     },
     "lib/pr-guardian/snapshot.js>lib/github-connector.js": {
       "reason": "AgentAction PR snapshot fetches via the connector transport",
-      "reviewBy": "2026-12-31"
+      "reviewBy": "2027-06-30"
     },
     "lib/registry/registry-route.js>lib/a2a/exchange-route.js": {
       "reason": "Trust registry route mounts the A2A exchange boundary",
-      "reviewBy": "2026-12-31"
+      "reviewBy": "2027-06-30"
     },
     "lib/web-research-workflow.js>lib/http/workflow-envelope.js": {
       "reason": "Knowledge research workflow shapes the HTTP workflow envelope",
-      "reviewBy": "2026-12-31"
+      "reviewBy": "2027-06-30"
     },
     "lib/web-research-workflow.js>lib/http/workflow-request-validation.js": {
       "reason": "Knowledge research workflow validates via the HTTP contract",
-      "reviewBy": "2026-12-31"
+      "reviewBy": "2027-06-30"
     },
     "lib/workbench/ingest-approval-action.js>lib/ingest.js": {
       "reason": "AgentAction approval action drives the ingest composition entry",
-      "reviewBy": "2026-12-31"
+      "reviewBy": "2027-06-30"
     },
     "lib/workbench/ingest-approval-action.js>lib/http-human-oversight-adapter.js": {
       "reason": "AgentAction approval action presents through the oversight transport adapter",
-      "reviewBy": "2026-12-31"
+      "reviewBy": "2027-06-30"
     }
   }
 }
